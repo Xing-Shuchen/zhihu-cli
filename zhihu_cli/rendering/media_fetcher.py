@@ -12,7 +12,7 @@ from pathlib import Path
 from urllib.parse import urljoin, urlparse
 
 import requests
-from PIL import Image, UnidentifiedImageError
+from PIL import Image, ImageOps, UnidentifiedImageError
 
 from ..config import get_browser_headers
 
@@ -22,6 +22,21 @@ MEDIA_CACHE_DIR = Path("/tmp") / f"zhihu-cli-{os.getuid()}" / "media"
 MEDIA_CACHE_MAX_BYTES = 10 * 1024 * 1024 * 1024
 MEDIA_CACHE_MAX_AGE_SECONDS = 30 * 24 * 60 * 60
 MAX_IMAGE_BYTES = 20 * 1024 * 1024
+MAX_FORMULA_TEX_LENGTH = 10_000
+FORMULA_FONT_FAMILY = "Times New Roman"
+FORMULA_MATHTEXT_CONFIG = {
+    "mathtext.fontset": "custom",
+    "mathtext.rm": FORMULA_FONT_FAMILY,
+    "mathtext.it": f"{FORMULA_FONT_FAMILY}:italic",
+    "mathtext.bf": f"{FORMULA_FONT_FAMILY}:bold",
+    "mathtext.bfit": f"{FORMULA_FONT_FAMILY}:bold:italic",
+    "mathtext.cal": f"{FORMULA_FONT_FAMILY}:italic",
+    "mathtext.sf": FORMULA_FONT_FAMILY,
+    "mathtext.tt": FORMULA_FONT_FAMILY,
+    "mathtext.fallback": "stix",
+    "savefig.transparent": True,
+}
+_formula_font_registered = False
 DOWNLOAD_TIMEOUT = (5, 20)
 MAX_REDIRECTS = 5
 _ALLOWED_IMAGE_DOMAINS = ("zhihu.com", "zhimg.com")
@@ -55,6 +70,23 @@ def is_trusted_image_url(url: str) -> bool:
     return any(host == domain or host.endswith(f".{domain}") for domain in _ALLOWED_IMAGE_DOMAINS)
 
 
+def _register_formula_font():
+    """Register a newly installed Times New Roman with Matplotlib's in-memory cache."""
+    global _formula_font_registered
+    if _formula_font_registered:
+        return
+
+    from matplotlib.font_manager import FontProperties, findSystemFonts, fontManager
+
+    for font_path in findSystemFonts():
+        try:
+            if FontProperties(fname=font_path).get_name() == FORMULA_FONT_FAMILY:
+                fontManager.addfont(font_path)
+        except (OSError, RuntimeError):
+            continue
+    _formula_font_registered = True
+
+
 class MediaFetcher:
     """Download public Zhihu images without forwarding authentication cookies."""
 
@@ -82,7 +114,9 @@ class MediaFetcher:
 
     @staticmethod
     def _formula_cache_key(tex: str, theme: str) -> str:
-        return hashlib.sha256(f"{theme}\0{tex}".encode()).hexdigest()
+        return hashlib.sha256(
+            f"mathtext-v4\0{FORMULA_FONT_FAMILY}\0{theme}\0{tex}".encode()
+        ).hexdigest()
 
     def fetch_image(self, url: str) -> Path | None:
         self.last_error = None
@@ -115,6 +149,93 @@ class MediaFetcher:
         destination = self.cache_dir / f"{key}{_url_extension(url)}"
         downloaded = self._download(url, destination)
         return downloaded if downloaded and self._validate_image(downloaded) else None
+
+    def render_formula(self, tex: str, *, theme: str = "dark") -> Path | None:
+        """Render TeX locally with MathText and cache the transparent PNG."""
+        self.last_error = None
+        normalized = tex.strip().removeprefix("$").removesuffix("$").strip()
+        if not normalized:
+            self.last_error = "公式内容为空"
+            return None
+        if len(normalized) > MAX_FORMULA_TEX_LENGTH:
+            self.last_error = "公式内容过长"
+            return None
+        if theme not in {"dark", "light"}:
+            self.last_error = "未知公式主题"
+            return None
+
+        try:
+            self._ensure_cache_dir()
+            if not self._cleaned:
+                self._cleanup_cache()
+                self._cleaned = True
+        except OSError as exc:
+            self.last_error = "无法使用公式缓存"
+            logger.debug("Formula cache unavailable: %s", exc)
+            return None
+
+        key = self._formula_cache_key(normalized, theme)
+        destination = self.cache_dir / f"{key}.formula.png"
+        if destination.is_file() and self._validate_image(destination):
+            try:
+                destination.touch()
+            except OSError:
+                pass
+            return destination
+
+        temp_path: Path | None = None
+        try:
+            from matplotlib import rc_context
+            from matplotlib.font_manager import FontProperties
+            from matplotlib.mathtext import math_to_image
+
+            _register_formula_font()
+            with tempfile.NamedTemporaryFile(
+                prefix=f".{destination.name}.",
+                suffix=".tmp.png",
+                dir=self.cache_dir,
+                delete=False,
+            ) as output:
+                temp_path = Path(output.name)
+
+            color = "#c0caf5" if theme == "dark" else "#1f2335"
+            with rc_context(FORMULA_MATHTEXT_CONFIG):
+                math_to_image(
+                    f"${normalized}$",
+                    temp_path,
+                    prop=FontProperties(
+                        family=FORMULA_FONT_FAMILY,
+                        math_fontfamily="custom",
+                        size=18,
+                    ),
+                    dpi=180,
+                    format="png",
+                    color=color,
+                )
+            with Image.open(temp_path) as rendered:
+                padded = ImageOps.expand(
+                    rendered.convert("RGBA"),
+                    border=(12, 8),
+                    fill=(0, 0, 0, 0),
+                )
+                padded.save(temp_path, format="PNG")
+            if not self._validate_image(temp_path):
+                self.last_error = "公式渲染结果无效"
+                return None
+            os.replace(temp_path, destination)
+            temp_path = None
+            self._cleanup_cache()
+            return destination
+        except Exception as exc:
+            self.last_error = "公式渲染失败"
+            logger.debug("Formula rendering failed for %r: %s", normalized, exc)
+            return None
+        finally:
+            if temp_path is not None:
+                try:
+                    temp_path.unlink(missing_ok=True)
+                except OSError:
+                    pass
 
     def _download(self, url: str, destination: Path) -> Path | None:
         temp_path: Path | None = None

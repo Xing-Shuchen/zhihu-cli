@@ -10,6 +10,7 @@ Tests cover:
 from __future__ import annotations
 
 import io
+import subprocess
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
@@ -261,8 +262,7 @@ class TestHtmlParserFormulas:
     def test_inline_formula_tex_attr(self, parser):
         """data-tex should be used for formula content."""
         doc = parser.parse(
-            '<p>Value: <span class="ztext-math" '
-            'data-tex="\\frac{1}{2}">1/2</span></p>'
+            '<p>Value: <span class="ztext-math" data-tex="\\frac{1}{2}">1/2</span></p>'
         )
         block = doc.blocks[0]
         formula = next(s for s in block.segments if isinstance(s, InlineFormulaSegment))
@@ -373,6 +373,16 @@ class TestKittyImageBackend:
                 caps = backend.capabilities()
                 assert caps.supports_images is False
 
+    @patch.dict("os.environ", {"KITTY_WINDOW_ID": "1"}, clear=True)
+    @patch("sys.stdout.isatty", return_value=True)
+    @patch("zhihu_cli.rendering.kitty._find_kitten", return_value="/usr/bin/kitten")
+    @patch("subprocess.run")
+    def test_native_kitty_does_not_need_active_probe(self, mock_run, mock_find, mock_tty):
+        caps = KittyImageBackend().capabilities()
+        assert caps.supports_images is True
+        assert caps.backend_name == "kitty"
+        mock_run.assert_not_called()
+
     @patch.dict("os.environ", {}, clear=True)
     @patch("sys.stdout")
     @patch("zhihu_cli.rendering.kitty._find_kitten", return_value="/usr/bin/kitten")
@@ -384,6 +394,9 @@ class TestKittyImageBackend:
         caps = backend.capabilities()
         assert caps.supports_images is True
         assert caps.backend_name == "kitty"
+        _, kwargs = mock_run.call_args
+        assert "stdout" not in kwargs
+        assert kwargs["stderr"] == subprocess.PIPE
 
     @patch("sys.stdout.isatty", return_value=True)
     @patch("zhihu_cli.rendering.kitty._find_kitten", return_value="/usr/bin/kitten")

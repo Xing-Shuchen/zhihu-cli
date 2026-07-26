@@ -181,7 +181,12 @@ class HtmlParser:
             caption_tag = tag.find("figcaption")
             caption = caption_tag.get_text(" ", strip=True) if caption_tag else ""
             blocks = []
-            for image in tag.find_all("img", recursive=True):
+            images = tag.find_all("img", recursive=True)
+            visible_images = [image for image in images if image.find_parent("noscript") is None]
+            # Zhihu emits the same image twice: a regular lazy-loaded image and
+            # a <noscript> fallback. Prefer the regular image, while preserving
+            # figures which genuinely contain only a noscript fallback.
+            for image in visible_images or images:
                 block = self._image_block(image, caption=caption)
                 if block:
                     blocks.append(block)

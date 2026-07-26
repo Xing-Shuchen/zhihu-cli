@@ -22,13 +22,13 @@ from PIL import Image
 
 from .config import (
     DEFAULT_TIMEOUT,
-    get_browser_headers,
     ZHIHU_API_V4,
     ZHIHU_CONTENT_DRAFTS_URL,
     ZHIHU_CONTENT_PUBLISH_URL,
     ZHIHU_IMAGE_API,
     ZHIHU_OSS_UPLOAD_URL,
     ZHIHU_ZHUANLAN_API,
+    get_browser_headers,
 )
 from .exceptions import DataFetchError, LoginError
 
@@ -96,8 +96,9 @@ class ZhihuClient:
 
     # ===== Search =====
 
-    def search(self, keyword: str, search_type: str = "general",
-               offset: int = 0, limit: int = 20) -> dict:
+    def search(
+        self, keyword: str, search_type: str = "general", offset: int = 0, limit: int = 20
+    ) -> dict:
         """Search Zhihu content.
 
         Args:
@@ -155,9 +156,9 @@ class ZhihuClient:
 
     # ===== Question Answers =====
 
-    def get_question_answers(self, question_id: str,
-                             offset: int = 0, limit: int = 20,
-                             sort_by: str = "default") -> dict:
+    def get_question_answers(
+        self, question_id: str, offset: int = 0, limit: int = 20, sort_by: str = "default"
+    ) -> dict:
         """Get answers for a question.
 
         Args:
@@ -185,8 +186,20 @@ class ZhihuClient:
         url = f"{ZHIHU_API_V4}/answers/{answer_id}"
         params = {
             "include": (
-                "content,voteup_count,comment_count,"
-                "created_time,updated_time,author,question"
+                "content,voteup_count,comment_count,created_time,updated_time,author,question"
+            ),
+        }
+        return self._get(url, params=params)
+
+    # ===== Article Detail =====
+
+    def get_article(self, article_id: str) -> dict:
+        """Get a single article detail."""
+        url = f"{ZHIHU_API_V4}/articles/{article_id}"
+        params = {
+            "include": (
+                "content,title,voteup_count,comment_count,favorite_count,"
+                "visited_count,created,updated,author"
             ),
         }
         return self._get(url, params=params)
@@ -197,7 +210,8 @@ class ZhihuClient:
         """Get user profile by url_token.
 
         Args:
-            url_token: The user's URL token (e.g., 'excited-vibe' from zhihu.com/people/excited-vibe).
+            url_token: The user's URL token (for example, 'excited-vibe' from
+                zhihu.com/people/excited-vibe).
         """
         url = f"{ZHIHU_API_V4}/members/{url_token}"
         params = {
@@ -213,9 +227,9 @@ class ZhihuClient:
 
     # ===== User Answers =====
 
-    def get_user_answers(self, url_token: str,
-                         offset: int = 0, limit: int = 20,
-                         sort_by: str = "created") -> dict:
+    def get_user_answers(
+        self, url_token: str, offset: int = 0, limit: int = 20, sort_by: str = "created"
+    ) -> dict:
         """Get a user's answers.
 
         Args:
@@ -238,9 +252,9 @@ class ZhihuClient:
 
     # ===== User Articles =====
 
-    def get_user_articles(self, url_token: str,
-                          offset: int = 0, limit: int = 20,
-                          sort_by: str = "created") -> dict:
+    def get_user_articles(
+        self, url_token: str, offset: int = 0, limit: int = 20, sort_by: str = "created"
+    ) -> dict:
         """Get a user's articles (涓撴爮鏂囩珷).
 
         Args:
@@ -251,10 +265,7 @@ class ZhihuClient:
         """
         url = f"{ZHIHU_API_V4}/members/{url_token}/articles"
         params = {
-            "include": (
-                "data[*].content,voteup_count,comment_count,"
-                "created_time,updated_time"
-            ),
+            "include": ("data[*].content,voteup_count,comment_count,created_time,updated_time"),
             "offset": offset,
             "limit": limit,
             "sort_by": sort_by,
@@ -263,8 +274,7 @@ class ZhihuClient:
 
     # ===== Followers / Following =====
 
-    def get_followers(self, url_token: str,
-                      offset: int = 0, limit: int = 20) -> dict:
+    def get_followers(self, url_token: str, offset: int = 0, limit: int = 20) -> dict:
         """Get a user's followers."""
         url = f"{ZHIHU_API_V4}/members/{url_token}/followers"
         params = {
@@ -274,8 +284,7 @@ class ZhihuClient:
         }
         return self._get(url, params=params)
 
-    def get_following(self, url_token: str,
-                      offset: int = 0, limit: int = 20) -> dict:
+    def get_following(self, url_token: str, offset: int = 0, limit: int = 20) -> dict:
         """Get a user's following."""
         url = f"{ZHIHU_API_V4}/members/{url_token}/followees"
         params = {
@@ -307,8 +316,7 @@ class ZhihuClient:
         url = f"{ZHIHU_API_V4}/topics/{topic_id}"
         return self._get(url)
 
-    def get_topic_hot_questions(self, topic_id: str,
-                                offset: int = 0, limit: int = 10) -> dict:
+    def get_topic_hot_questions(self, topic_id: str, offset: int = 0, limit: int = 10) -> dict:
         """Get hot questions under a topic."""
         url = f"{ZHIHU_API_V4}/topics/{topic_id}/feeds/essence"
         params = {"offset": offset, "limit": limit}
@@ -316,9 +324,9 @@ class ZhihuClient:
 
     # ===== Comments =====
 
-    def get_answer_comments(self, answer_id: str,
-                            offset: int = 0, limit: int = 20,
-                            order: str = "normal") -> dict:
+    def get_answer_comments(
+        self, answer_id: str, offset: int = 0, limit: int = 20, order: str = "normal"
+    ) -> dict:
         """Get comments on an answer.
 
         Args:
@@ -382,8 +390,7 @@ class ZhihuClient:
 
     # ===== Image Upload =====
 
-    def upload_image(self, file_path: str,
-                     source: str = "article") -> dict:
+    def upload_image(self, file_path: str, source: str = "article") -> dict:
         """Upload an image to Zhihu and return image info.
 
         Handles the full flow: register → OSS upload → poll → return info.
@@ -440,8 +447,7 @@ class ZhihuClient:
 
         return image_info
 
-    def _upload_to_oss(self, obj_key: str, data: bytes,
-                       token: dict) -> None:
+    def _upload_to_oss(self, obj_key: str, data: bytes, token: dict) -> None:
         """Upload image data to Alibaba Cloud OSS."""
         content_type = "image/jpeg"
         date = email.utils.formatdate(usegmt=True)
@@ -455,9 +461,7 @@ class ZhihuClient:
             f"/zhihu-pics/{obj_key}"
         )
         signature = base64.b64encode(
-            hmac.new(
-                access_key.encode(), string_to_sign.encode(), hashlib.sha1
-            ).digest()
+            hmac.new(access_key.encode(), string_to_sign.encode(), hashlib.sha1).digest()
         ).decode()
 
         headers = {
@@ -469,30 +473,29 @@ class ZhihuClient:
         try:
             resp = requests.put(
                 f"{ZHIHU_OSS_UPLOAD_URL}/{obj_key}",
-                data=data, headers=headers, timeout=DEFAULT_TIMEOUT,
+                data=data,
+                headers=headers,
+                timeout=DEFAULT_TIMEOUT,
             )
         except requests.RequestException as e:
             raise DataFetchError(f"OSS upload failed: {e}") from e
         if resp.status_code != 200:
-            raise DataFetchError(
-                f"OSS upload failed ({resp.status_code}): {resp.text[:200]}"
-            )
+            raise DataFetchError(f"OSS upload failed ({resp.status_code}): {resp.text[:200]}")
 
-    def _poll_image(self, image_id: str, max_attempts: int = 15,
-                    interval: float = 2.0) -> dict:
+    def _poll_image(self, image_id: str, max_attempts: int = 15, interval: float = 2.0) -> dict:
         """Poll image status until processing completes."""
         import time
+
         for _ in range(max_attempts):
             try:
                 resp = self._session.get(
-                    f"{ZHIHU_IMAGE_API}/{image_id}", timeout=DEFAULT_TIMEOUT,
+                    f"{ZHIHU_IMAGE_API}/{image_id}",
+                    timeout=DEFAULT_TIMEOUT,
                 )
             except requests.RequestException as e:
                 raise DataFetchError(f"Image poll failed: {e}") from e
             if resp.status_code != 200:
-                raise DataFetchError(
-                    f"Image poll failed ({resp.status_code}): {resp.text[:200]}"
-                )
+                raise DataFetchError(f"Image poll failed ({resp.status_code}): {resp.text[:200]}")
             data = resp.json()
             if data.get("status") == "success":
                 return {
@@ -530,7 +533,8 @@ class ZhihuClient:
         """Create a content draft and return the content_id."""
         try:
             resp = self._session.post(
-                ZHIHU_CONTENT_DRAFTS_URL, json={"action": action},
+                ZHIHU_CONTENT_DRAFTS_URL,
+                json={"action": action},
                 timeout=DEFAULT_TIMEOUT,
             )
         except requests.RequestException as e:
@@ -538,9 +542,7 @@ class ZhihuClient:
         if resp.status_code == 401:
             raise LoginError("Session expired or not logged in")
         if resp.status_code != 200:
-            raise DataFetchError(
-                f"Create draft failed ({resp.status_code}): {resp.text[:200]}"
-            )
+            raise DataFetchError(f"Create draft failed ({resp.status_code}): {resp.text[:200]}")
         data = resp.json()
         content_id = data.get("data", {}).get("content_id", "")
         if not content_id:
@@ -552,8 +554,10 @@ class ZhihuClient:
         headers = {"x-requested-with": "fetch"}
         try:
             resp = self._session.post(
-                ZHIHU_CONTENT_PUBLISH_URL, json=payload,
-                headers=headers, timeout=DEFAULT_TIMEOUT,
+                ZHIHU_CONTENT_PUBLISH_URL,
+                json=payload,
+                headers=headers,
+                timeout=DEFAULT_TIMEOUT,
             )
         except requests.RequestException as e:
             raise DataFetchError(f"Publish failed: {e}") from e
@@ -561,9 +565,7 @@ class ZhihuClient:
         if resp.status_code == 401:
             raise LoginError("Session expired or not logged in")
         if resp.status_code not in (200, 201):
-            raise DataFetchError(
-                f"Publish failed ({resp.status_code}): {resp.text[:200]}"
-            )
+            raise DataFetchError(f"Publish failed ({resp.status_code}): {resp.text[:200]}")
         try:
             data = resp.json()
         except ValueError:
@@ -582,9 +584,13 @@ class ZhihuClient:
 
     # ===== Create Question =====
 
-    def create_question(self, title: str, detail: str = "",
-                        topic_ids: list[str] | None = None,
-                        image_infos: list[dict] | None = None) -> dict:
+    def create_question(
+        self,
+        title: str,
+        detail: str = "",
+        topic_ids: list[str] | None = None,
+        image_infos: list[dict] | None = None,
+    ) -> dict:
         """Create a new question.
 
         Args:
@@ -629,9 +635,7 @@ class ZhihuClient:
         if resp.status_code == 401:
             raise LoginError("Session expired or not logged in")
         if resp.status_code not in (200, 201):
-            raise DataFetchError(
-                f"Create question failed ({resp.status_code}): {resp.text[:200]}"
-            )
+            raise DataFetchError(f"Create question failed ({resp.status_code}): {resp.text[:200]}")
         try:
             return resp.json()
         except ValueError:
@@ -639,8 +643,9 @@ class ZhihuClient:
 
     # ===== Create Pin (想法) =====
 
-    def create_pin(self, title: str, content: str = "",
-                   image_infos: list[dict] | None = None) -> dict:
+    def create_pin(
+        self, title: str, content: str = "", image_infos: list[dict] | None = None
+    ) -> dict:
         """Create a new pin (想法).
 
         Args:
@@ -676,8 +681,7 @@ class ZhihuClient:
         }
         return self._content_publish(payload)
 
-    def _create_pin_with_images(self, title: str, content: str,
-                                image_infos: list[dict]) -> dict:
+    def _create_pin_with_images(self, title: str, content: str, image_infos: list[dict]) -> dict:
         """Create a pin with images via the content/publish API.
         Payload structure aligned with question: title + hybrid (html/content).
         """
@@ -695,7 +699,11 @@ class ZhihuClient:
             }
             for info in image_infos
         ]
-        html = content + self._build_img_html(image_infos) if content else self._build_img_html(image_infos)
+        html = (
+            content + self._build_img_html(image_infos)
+            if content
+            else self._build_img_html(image_infos)
+        )
         payload = {
             "action": "pin",
             "data": {
@@ -715,9 +723,13 @@ class ZhihuClient:
 
     # ===== Create Article (专栏文章) =====
 
-    def create_article(self, title: str, content: str,
-                        topic_ids: list[str] | None = None,
-                        image_infos: list[dict] | None = None) -> dict:
+    def create_article(
+        self,
+        title: str,
+        content: str,
+        topic_ids: list[str] | None = None,
+        image_infos: list[dict] | None = None,
+    ) -> dict:
         """Create and publish a new article.
 
         Workflow: create draft → set title/content → publish.
@@ -755,7 +767,9 @@ class ZhihuClient:
         # Step 1: create draft
         try:
             resp = self._session.post(
-                f"{base}/articles/drafts", json={}, timeout=DEFAULT_TIMEOUT,
+                f"{base}/articles/drafts",
+                json={},
+                timeout=DEFAULT_TIMEOUT,
             )
         except requests.RequestException as e:
             raise DataFetchError(f"Create article draft failed: {e}") from e
@@ -803,9 +817,7 @@ class ZhihuClient:
         if resp.status_code == 401:
             raise LoginError("Session expired or not logged in")
         if resp.status_code != 200:
-            raise DataFetchError(
-                f"Publish article failed ({resp.status_code}): {resp.text[:200]}"
-            )
+            raise DataFetchError(f"Publish article failed ({resp.status_code}): {resp.text[:200]}")
         try:
             return resp.json()
         except ValueError:
@@ -876,8 +888,7 @@ class ZhihuClient:
 
     # ===== Notifications =====
 
-    def get_notifications(self, limit: int = 10, offset: int = 0,
-                          entry_name: str = "all") -> dict:
+    def get_notifications(self, limit: int = 10, offset: int = 0, entry_name: str = "all") -> dict:
         """Get recent notifications (v2/recent).
 
         Returns dict with ``paging`` (is_end, next, previous) and ``data`` list.

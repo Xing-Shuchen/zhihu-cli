@@ -49,13 +49,26 @@ class TestCliGroup:
     def test_all_commands_registered(self, runner):
         result = runner.invoke(cli, ["--help"])
         expected = [
-            "login", "logout", "status", "whoami",
-            "search", "hot", "question", "answer", "answers",
-            "feed", "topic",
-            "user", "user-answers", "user-articles",
-            "followers", "following",
-            "vote", "follow-question",
-            "collections", "notifications",
+            "login",
+            "logout",
+            "status",
+            "whoami",
+            "search",
+            "hot",
+            "question",
+            "answer",
+            "answers",
+            "feed",
+            "topic",
+            "user",
+            "user-answers",
+            "user-articles",
+            "followers",
+            "following",
+            "vote",
+            "follow-question",
+            "collections",
+            "notifications",
         ]
         for cmd in expected:
             assert cmd in result.output, f"Command '{cmd}' not found in help output"
@@ -212,6 +225,70 @@ class TestAnswerCommand:
             result = runner.invoke(cli, ["answer", "67890"])
             assert result.exit_code == 0
             assert "Author1" in result.output
+
+
+class TestPickCommand:
+    def test_pick_displays_article(self, runner, saved_cookies, tmp_path):
+        cache_file = tmp_path / "feed_cache.json"
+        cache_file.write_text(
+            json.dumps(
+                [
+                    {
+                        "target": {
+                            "id": "24680",
+                            "type": "article",
+                            "title": "Cached title",
+                        }
+                    }
+                ]
+            )
+        )
+        article = {
+            "id": "24680",
+            "type": "article",
+            "title": "Article lives matter",
+            "content": "<p>Article body</p>",
+            "author": {"name": "Writer", "url_token": "writer", "id": "author-id"},
+            "voteup_count": 12,
+            "comment_count": 3,
+        }
+        mc = _make_mock_client(get_article=article)
+
+        with (
+            patch("zhihu_cli.commands.content.FEED_CACHE_FILE", cache_file),
+            patch(_CLIENT_PATCH, return_value=mc),
+        ):
+            result = runner.invoke(cli, ["pick", "1", "--media", "off"])
+
+        assert result.exit_code == 0
+        assert "Article #24680" in result.output
+        assert "Article lives matter" in result.output
+        assert "Article body" in result.output
+        mc.get_article.assert_called_once_with("24680")
+
+    def test_pick_prefers_complete_cached_article(self, runner, saved_cookies, tmp_path):
+        cache_file = tmp_path / "feed_cache.json"
+        cached_article = {
+            "id": "24680",
+            "type": "article",
+            "title": "Cached article",
+            "content": "<p>Cached body</p>",
+            "author": {"name": "Writer"},
+        }
+        cache_file.write_text(json.dumps([{"target": cached_article}]))
+        mc = _make_mock_client()
+        mc.get_article.side_effect = RuntimeError("offline")
+
+        with (
+            patch("zhihu_cli.commands.content.FEED_CACHE_FILE", cache_file),
+            patch(_CLIENT_PATCH, return_value=mc),
+        ):
+            result = runner.invoke(cli, ["pick", "1", "--media", "off"])
+
+        assert result.exit_code == 0
+        assert "Cached article" in result.output
+        assert "Cached body" in result.output
+        mc.get_article.assert_not_called()
 
 
 # ── User commands ──────────────────────────────────────────────────────────────
@@ -388,9 +465,7 @@ class TestArticleCommand:
     def test_article_with_topics(self, runner, saved_cookies):
         mc = _make_mock_client(create_article={"id": "art456"})
         with patch(_CLIENT_PATCH, return_value=mc):
-            result = runner.invoke(
-                cli, ["article", "T", "B", "-t", "100", "-t", "200"]
-            )
+            result = runner.invoke(cli, ["article", "T", "B", "-t", "100", "-t", "200"])
             assert result.exit_code == 0
             assert "art456" in result.output
 

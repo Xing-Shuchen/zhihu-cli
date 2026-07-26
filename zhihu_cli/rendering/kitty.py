@@ -15,6 +15,11 @@ def _find_kitten() -> str | None:
     return shutil.which("kitten")
 
 
+def _is_kitty_terminal() -> bool:
+    """Return whether Kitty identifies itself through its environment."""
+    return bool(os.environ.get("KITTY_WINDOW_ID")) or os.environ.get("TERM") == "xterm-kitty"
+
+
 def _tmux_passthrough_enabled() -> bool:
     if not os.environ.get("TMUX"):
         return True
@@ -75,6 +80,11 @@ class KittyImageBackend:
             self.__class__._capability_cache = caps
             return caps
 
+        if _is_kitty_terminal():
+            caps = TerminalCapabilities(True, True, backend_name="kitty")
+            self.__class__._capability_cache = caps
+            return caps
+
         try:
             result = subprocess.run(
                 [
@@ -84,8 +94,10 @@ class KittyImageBackend:
                     "--detection-timeout=2",
                     "--stdin=no",
                 ],
-                capture_output=True,
-                text=True,
+                # icat writes its terminal capability query to stdout.  It must
+                # inherit the terminal here; piping stdout makes every real
+                # capability probe time out and report unsupported.
+                stderr=subprocess.PIPE,
                 timeout=3,
                 check=False,
             )
@@ -115,6 +127,7 @@ class KittyImageBackend:
                     "--fit=width",
                     "--scale-up=no",
                     "--passthrough=detect",
+                    "--transfer-mode=stream",
                     str(path),
                 ],
                 check=False,

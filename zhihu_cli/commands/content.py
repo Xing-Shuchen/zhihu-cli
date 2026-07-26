@@ -44,9 +44,14 @@ def _get_client():
 
 @click.command()
 @click.argument("query")
-@click.option("-t", "--type", "search_type", default="general",
-              type=click.Choice(["general", "people", "topic"]),
-              help="Search scope")
+@click.option(
+    "-t",
+    "--type",
+    "search_type",
+    default="general",
+    type=click.Choice(["general", "people", "topic"]),
+    help="Search scope",
+)
 @click.option("-l", "--limit", default=10, help="Max results", show_default=True)
 @click.option("-a", "--answers", default=3, help="Answers per question (0=hide)", show_default=True)
 @click.option("--json", "as_json", is_flag=True, help="Output raw JSON")
@@ -91,7 +96,8 @@ def search(query: str, search_type: str, limit: int, answers: int, as_json: bool
                 q_id = obj.get("question", {}).get("id", item_id)
                 try:
                     ans_result = client.get_question_answers(
-                        str(q_id), limit=answers,
+                        str(q_id),
+                        limit=answers,
                     )
                     ans_data = ans_result.get("data", [])
                 except Exception:
@@ -104,7 +110,8 @@ def search(query: str, search_type: str, limit: int, answers: int, as_json: bool
                         a_content = strip_html(a.get("excerpt", a.get("content", "")))
                         a_upvotes = format_count(a.get("voteup_count", 0))
                         console.print(
-                            f"    [dim]A#{a_id} {a_author}:[/dim] {a_content}  [dim]{a_upvotes} upvotes[/dim]"
+                            f"    [dim]A#{a_id} {a_author}:[/dim] {a_content}  "
+                            f"[dim]{a_upvotes} upvotes[/dim]"
                         )
 
         console.print()
@@ -149,7 +156,8 @@ def hot(limit: int, answers: int, as_json: bool):
             if answers > 0 and q_id:
                 try:
                     ans_result = client.get_question_answers(
-                        str(q_id), limit=answers,
+                        str(q_id),
+                        limit=answers,
                     )
                     ans_data = ans_result.get("data", [])
                 except Exception:
@@ -162,7 +170,8 @@ def hot(limit: int, answers: int, as_json: bool):
                         a_excerpt = strip_html(a.get("excerpt", a.get("content", "")))
                         a_upvotes = format_count(a.get("voteup_count", 0))
                         console.print(
-                            f"    [dim]A#{a_id} {a_author}:[/dim] {a_excerpt}  [dim]{a_upvotes} upvotes[/dim]"
+                            f"    [dim]A#{a_id} {a_author}:[/dim] {a_excerpt}  "
+                            f"[dim]{a_upvotes} upvotes[/dim]"
                         )
                 else:
                     console.print("    [dim]No answers[/dim]")
@@ -196,11 +205,13 @@ def question(question_id: int, as_json: bool):
             console.print(detail)
             console.print()
 
-        stats = format_stats_line({
-            "Answers": q.get("answer_count", 0),
-            "Followers": q.get("follower_count", 0),
-            "Views": q.get("visit_count", 0),
-        })
+        stats = format_stats_line(
+            {
+                "Answers": q.get("answer_count", 0),
+                "Followers": q.get("follower_count", 0),
+                "Views": q.get("visit_count", 0),
+            }
+        )
         console.print(stats)
         console.print()
 
@@ -210,9 +221,13 @@ def question(question_id: int, as_json: bool):
 @click.option("-l", "--limit", default=5, help="Answers per page", show_default=True)
 @click.option("-p", "--page", "page", default=1, type=int, help="Page number", show_default=True)
 @click.option("--json", "as_json", is_flag=True, help="Output raw JSON")
-@click.option("--sort", "sort_by", default="default",
-              type=click.Choice(["default", "created"]),
-              help="Sort order")
+@click.option(
+    "--sort",
+    "sort_by",
+    default="default",
+    type=click.Choice(["default", "created"]),
+    help="Sort order",
+)
 def answers(question_id: int, limit: int, page: int, as_json: bool, sort_by: str):
     """List answers for a question."""
     if page < 1:
@@ -224,7 +239,10 @@ def answers(question_id: int, limit: int, page: int, as_json: bool, sort_by: str
     with _get_client() as client:
         try:
             results = client.get_question_answers(
-                question_id, offset=offset, limit=limit, sort_by=sort_by,
+                question_id,
+                offset=offset,
+                limit=limit,
+                sort_by=sort_by,
             )
             data = results.get("data", [])
             paging = results.get("paging", {})
@@ -264,7 +282,9 @@ def answers(question_id: int, limit: int, page: int, as_json: bool, sort_by: str
             excerpt = strip_html(ans.get("excerpt", ans.get("content", "—")))
             author = ans.get("author", {}).get("name", "Anonymous")
             upvotes = format_count(ans.get("voteup_count", 0))
-            table.add_row(str(idx), ans_id, truncate(excerpt, 80), author, f"[bold]{upvotes}[/bold]")
+            table.add_row(
+                str(idx), ans_id, truncate(excerpt, 80), author, f"[bold]{upvotes}[/bold]"
+            )
 
         console.print(table)
         console.print()
@@ -272,7 +292,9 @@ def answers(question_id: int, limit: int, page: int, as_json: bool, sort_by: str
         # Pagination info
         is_end = paging.get("is_end", True)
         if not is_end:
-            print_hint(f"Page {page} — use --page {page + 1} for more, `zhihu pick <number>` to view")
+            print_hint(
+                f"Page {page} — use --page {page + 1} for more, `zhihu pick <number>` to view"
+            )
         else:
             print_info(f"Page {page} — no more")
 
@@ -336,6 +358,52 @@ def _display_answer(
     console.print()
 
 
+def _display_article(
+    article: dict,
+    *,
+    media: str = "auto",
+    renderer: DocumentRenderer | None = None,
+):
+    """Print a formatted article (metadata + content + stats)."""
+    article_id = article.get("id", "—")
+    title = strip_html(article.get("title", "Untitled"))
+    author = article.get("author", {})
+    author_name = author.get("name", "Anonymous")
+    author_token = author.get("url_token", "—")
+    author_id = author.get("id", "—")
+    created = format_timestamp(article.get("created") or article.get("created_time"))
+    updated = format_timestamp(article.get("updated") or article.get("updated_time"))
+
+    console.print()
+    console.print(f"[title]  Article #{article_id}  [/title]")
+    console.print(f"  [bold]{title}[/bold]")
+    console.print()
+    console.print(f"  by [accent]{author_name}[/accent]  ·  @{author_token}  ·  UID: {author_id}")
+
+    time_parts = []
+    if created != "—":
+        time_parts.append(f"created: {created}")
+    if updated != "—" and updated != created:
+        time_parts.append(f"updated: {updated}")
+    if time_parts:
+        console.print(f"  [dim]{'  ·  '.join(time_parts)}[/dim]")
+
+    console.print()
+    print_html_content(article.get("content", ""), media=media, renderer=renderer)
+    console.print()
+
+    stats = [
+        f"▲ {format_count(article.get('voteup_count', 0))} upvotes",
+        f"💬 {format_count(article.get('comment_count', 0))} comments",
+    ]
+    if "favorite_count" in article:
+        stats.append(f"★ {format_count(article.get('favorite_count', 0))} favorites")
+    if "visited_count" in article:
+        stats.append(f"◉ {format_count(article.get('visited_count', 0))} views")
+    console.print(f"  [dim]{'  ·  '.join(stats)}[/dim]")
+    console.print()
+
+
 @click.command()
 @click.argument("answer_id", type=int)
 @click.option("--json", "as_json", is_flag=True, help="Output raw JSON")
@@ -373,7 +441,9 @@ def answer(answer_id: int, as_json: bool, comments: bool, limit: int, media: str
                     page_size = 20
                     while True:
                         result = client.get_answer_comments(
-                            str(answer_id), offset=offset, limit=page_size,
+                            str(answer_id),
+                            offset=offset,
+                            limit=page_size,
                         )
                         c_data = result.get("data", [])
                         all_comments.extend(c_data)
@@ -456,7 +526,7 @@ def feed(limit: int, as_json: bool):
         console.print()
         console.print(table)
         console.print()
-        print_hint("Use `zhihu pick <number>` to view an answer")
+        print_hint("Use `zhihu pick <number>` to view content")
 
 
 @click.command()
@@ -466,10 +536,10 @@ def feed(limit: int, as_json: bool):
     default="auto",
     type=click.Choice(["auto", "on", "off"]),
     show_default=True,
-    help="Render answer images",
+    help="Render content images",
 )
 def pick(index: int, media: str):
-    """View an answer from the last feed or answers list by number."""
+    """View content from the last feed or answers list by number."""
     cache_file = FEED_CACHE_FILE
     if not cache_file.exists():
         print_error("No cached data — run `zhihu feed` or `zhihu answers` first")
@@ -496,24 +566,36 @@ def pick(index: int, media: str):
     item_id = target.get("id") or item.get("id")
     item_type = target.get("type") or item.get("type", "answer")
 
-    if item_type != "answer":
-        print_error(f"Item #{index} is a '{item_type}', not an answer")
-        sys.exit(1)
-
+    content = None
     with _get_client() as client:
         try:
-            ans = client.get_answer(str(item_id))
+            if item_type == "answer":
+                content = client.get_answer(str(item_id))
+            elif item_type == "article":
+                content = target if target.get("content") else client.get_article(str(item_id))
+            else:
+                print_error(f"Item #{index} has unsupported type '{item_type}'")
+                sys.exit(1)
         except Exception as e:
-            print_error(f"Failed to fetch answer: {e}")
-            sys.exit(1)
+            if item_type == "article" and target.get("content"):
+                logger.warning("Failed to refresh article %s; using cached content: %s", item_id, e)
+                content = target
+            else:
+                print_error(f"Failed to fetch {item_type}: {e}")
+                sys.exit(1)
 
     renderer = DocumentRenderer(console=console) if media != "off" else None
-    _display_answer(ans, media=media, renderer=renderer)
+    if item_type == "article":
+        _display_article(content, media=media, renderer=renderer)
+    else:
+        _display_answer(content, media=media, renderer=renderer)
 
 
 @click.command()
 @click.option("-l", "--limit", default=10, help="Number of feed items", show_default=True)
-@click.option("-c", "--comment-limit", default=10, help="Comments per item (0=hide)", show_default=True)
+@click.option(
+    "-c", "--comment-limit", default=10, help="Comments per item (0=hide)", show_default=True
+)
 def feeds(limit: int, comment_limit: int):
     """Show recommended feed with comments (推荐+评论)."""
     with _get_client() as client:
@@ -541,9 +623,7 @@ def feeds(limit: int, comment_limit: int):
             author_token = target.get("author", {}).get("url_token", "—")
 
             console.print()
-            console.print(
-                f"[title]  {idx}. [{item_type}] {title}  [/title]"
-            )
+            console.print(f"[title]  {idx}. [{item_type}] {title}  [/title]")
 
             if item_type == "answer":
                 console.print(f"  [dim]A#{item_id}  by {author}  @{author_token}[/dim]")
@@ -610,10 +690,12 @@ def topic(topic_id: int, as_json: bool):
             console.print()
             console.print(intro)
 
-        stats = format_stats_line({
-            "Followers": t.get("followers_count", 0),
-            "Questions": t.get("questions_count", 0),
-        })
+        stats = format_stats_line(
+            {
+                "Followers": t.get("followers_count", 0),
+                "Questions": t.get("questions_count", 0),
+            }
+        )
         console.print()
         console.print(stats)
 

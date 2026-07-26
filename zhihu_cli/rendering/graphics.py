@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 from collections.abc import Iterable
 
 from rich import box
@@ -78,10 +79,40 @@ class GraphicsRenderer:
         elif isinstance(block, HorizontalRule):
             self._print(Text("─" * 50, style="dim"), options)
         elif isinstance(block, FormulaBlock):
-            if options.formula == "text":
-                self._print(Text(block.tex), options)
+            self._render_formula(block, options)
         elif isinstance(block, ImageBlock):
             self._render_image(block, options)
+
+    def _render_formula(self, block: FormulaBlock, options: RenderOptions):
+        if options.formula == "off":
+            return
+        if options.media == "off":
+            self._print(Text(block.tex, style="italic"), options)
+            return
+
+        backend = self.image_backend or KittyImageBackend(is_tty=options.is_tty)
+        self.image_backend = backend
+        if options.media != "on":
+            capabilities = backend.capabilities()
+            if not capabilities.supports_images:
+                self._print(Text(block.tex, style="italic"), options)
+                return
+
+        fetcher = self.media_fetcher or MediaFetcher()
+        self.media_fetcher = fetcher
+        path = fetcher.render_formula(block.tex, theme=self._formula_theme())
+        if path is None or not backend.display(path):
+            self._print(Text(block.tex, style="italic"), options)
+
+    @staticmethod
+    def _formula_theme() -> str:
+        """Infer a readable formula theme, defaulting to dark terminals."""
+        colorfgbg = os.environ.get("COLORFGBG", "")
+        try:
+            background = int(colorfgbg.rsplit(";", 1)[-1])
+        except ValueError:
+            return "dark"
+        return "light" if 7 <= background <= 15 else "dark"
 
     def _render_image(self, block: ImageBlock, options: RenderOptions):
         if not is_trusted_image_url(block.url):
@@ -97,14 +128,17 @@ class GraphicsRenderer:
 
         backend = self.image_backend or KittyImageBackend(is_tty=options.is_tty)
         self.image_backend = backend
-        capabilities = backend.capabilities()
-        if not capabilities.supports_images:
-            if capabilities.is_tty and not self._warned_backend:
-                reason = capabilities.reason or "终端不支持图片"
-                self.console.print(f"[warning]![/warning] {rich_escape(reason)}，已使用文本回退")
-                self._warned_backend = True
-            self._print(self._image_fallback(block), options)
-            return
+        if options.media != "on":
+            capabilities = backend.capabilities()
+            if not capabilities.supports_images:
+                if capabilities.is_tty and not self._warned_backend:
+                    reason = capabilities.reason or "终端不支持图片"
+                    self.console.print(
+                        f"[warning]![/warning] {rich_escape(reason)}，已使用文本回退"
+                    )
+                    self._warned_backend = True
+                self._print(self._image_fallback(block), options)
+                return
 
         fetcher = self.media_fetcher or MediaFetcher()
         self.media_fetcher = fetcher

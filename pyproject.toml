@@ -31,6 +31,7 @@ dependencies = [
     "pillow>=10.0",
     "beautifulsoup4>=4.12",
     "pygments>=2.17",
+    "matplotlib>=3.9",
 ]
 
 [project.urls]

@@ -7,14 +7,16 @@ from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 from click.testing import CliRunner
+from PIL import Image
 from rich.console import Console
 
 from zhihu_cli.commands.content import answer, pick
 from zhihu_cli.rendering.graphics import GraphicsRenderer
 from zhihu_cli.rendering.html_parser import HtmlParser
 from zhihu_cli.rendering.kitty import KittyImageBackend
-from zhihu_cli.rendering.media_fetcher import is_trusted_image_url
+from zhihu_cli.rendering.media_fetcher import MediaFetcher, is_trusted_image_url
 from zhihu_cli.rendering.model import (
+    FormulaBlock,
     ImageBlock,
     ParagraphBlock,
     RenderOptions,
@@ -41,9 +43,7 @@ def test_parser_promotes_image_wrapped_in_a_link():
         '<img src="https://pic.zhimg.com/wrapped.jpg" alt="wrapped"></a></p>'
     )
 
-    assert document.blocks == [
-        ImageBlock(url="https://pic.zhimg.com/wrapped.jpg", alt="wrapped")
-    ]
+    assert document.blocks == [ImageBlock(url="https://pic.zhimg.com/wrapped.jpg", alt="wrapped")]
 
 
 def test_parser_uses_data_actualsrc_before_src():
@@ -62,6 +62,25 @@ def test_parser_uses_last_srcset_candidate():
     )
 
     assert document.blocks == [ImageBlock(url="https://pic.zhimg.com/large.jpg")]
+
+
+def test_parser_deduplicates_figure_noscript_fallback():
+    document = HtmlParser().parse(
+        "<figure>"
+        '<noscript><img data-original="https://pic.zhimg.com/photo.jpg"></noscript>'
+        '<img class="lazy" data-original="https://pic.zhimg.com/photo.jpg">'
+        "</figure>"
+    )
+
+    assert document.blocks == [ImageBlock(url="https://pic.zhimg.com/photo.jpg")]
+
+
+def test_parser_preserves_noscript_only_figure():
+    document = HtmlParser().parse(
+        '<figure><noscript><img src="https://pic.zhimg.com/fallback.jpg"></noscript></figure>'
+    )
+
+    assert document.blocks == [ImageBlock(url="https://pic.zhimg.com/fallback.jpg")]
 
 
 def test_trusted_url_matching_rejects_spoofed_domains():
@@ -110,6 +129,131 @@ def test_media_off_does_not_probe_kitty():
     assert "Photo" in output.getvalue()
 
 
+def test_media_on_bypasses_capability_probe(tmp_path: Path):
+    image_path = tmp_path / "photo.jpg"
+    image_path.write_bytes(b"image")
+    output = io.StringIO()
+    backend = MagicMock()
+    backend.display.return_value = True
+    fetcher = MagicMock()
+    fetcher.fetch_image.return_value = image_path
+    renderer = GraphicsRenderer(
+        console=Console(file=output, width=80, color_system=None),
+        media_fetcher=fetcher,
+        image_backend=backend,
+    )
+
+    renderer.render(
+        [ImageBlock(url="https://pic.zhimg.com/photo.jpg", alt="Photo")],
+        RenderOptions(media="on", is_tty=True),
+    )
+
+    backend.capabilities.assert_not_called()
+    backend.display.assert_called_once_with(image_path)
+
+
+def test_formula_is_rendered_as_cached_png(tmp_path: Path):
+    fetcher = MediaFetcher(cache_dir=tmp_path / "media")
+
+    first = fetcher.render_formula(r"x=\frac{-b\pm\sqrt{b^2-4ac}}{2a}", theme="dark")
+    second = fetcher.render_formula(r"x=\frac{-b\pm\sqrt{b^2-4ac}}{2a}", theme="dark")
+
+    assert first is not None
+    assert first == second
+    assert first.suffix == ".png"
+    assert first.read_bytes().startswith(b"\x89PNG\r\n\x1a\n")
+
+    with Image.open(first).convert("RGBA") as rendered:
+        alpha = rendered.getchannel("A")
+        assert alpha.getextrema() == (0, 255)
+        assert rendered.getpixel((rendered.width // 2, 0))[3] == 0
+        assert not any(
+            red > 245 and green > 245 and blue > 245 and opacity == 255
+            for red, green, blue, opacity in rendered.get_flattened_data()
+        )
+
+
+def test_formula_uses_times_new_roman_font(tmp_path: Path):
+    fetcher = MediaFetcher(cache_dir=tmp_path / "media")
+    observed = {}
+
+    def inspect_mathtext_config(*args, **kwargs):
+        from matplotlib import rcParams
+
+        observed["fontset"] = rcParams["mathtext.fontset"]
+        observed["roman"] = rcParams["mathtext.rm"]
+        raise RuntimeError("stop after inspecting arguments")
+
+    with patch("matplotlib.mathtext.math_to_image") as math_to_image:
+        math_to_image.side_effect = inspect_mathtext_config
+        assert fetcher.render_formula(r"E=mc^2") is None
+
+    font = math_to_image.call_args.kwargs["prop"]
+    assert font.get_family() == ["Times New Roman"]
+    assert font.get_math_fontfamily() == "custom"
+    assert observed == {"fontset": "custom", "roman": "Times New Roman"}
+
+
+def test_invalid_formula_reports_failure(tmp_path: Path):
+    fetcher = MediaFetcher(cache_dir=tmp_path / "media")
+
+    assert fetcher.render_formula(r"\not-a-real-command{", theme="dark") is None
+    assert fetcher.last_error == "公式渲染失败"
+
+
+def test_block_formula_uses_kitty_backend(tmp_path: Path):
+    formula_path = tmp_path / "formula.png"
+    formula_path.write_bytes(b"png")
+    output = io.StringIO()
+    backend = MagicMock()
+    backend.capabilities.return_value = TerminalCapabilities(
+        is_tty=True,
+        supports_images=True,
+        backend_name="kitty",
+    )
+    backend.display.return_value = True
+    fetcher = MagicMock()
+    fetcher.render_formula.return_value = formula_path
+    renderer = GraphicsRenderer(
+        console=Console(file=output, width=80, color_system=None),
+        media_fetcher=fetcher,
+        image_backend=backend,
+    )
+
+    renderer.render(
+        [FormulaBlock(tex=r"E=mc^2")],
+        RenderOptions(media="auto", formula="text", is_tty=True),
+    )
+
+    fetcher.render_formula.assert_called_once_with(r"E=mc^2", theme="dark")
+    backend.display.assert_called_once_with(formula_path)
+    assert "E=mc^2" not in output.getvalue()
+
+
+def test_block_formula_falls_back_to_tex_when_rendering_fails():
+    output = io.StringIO()
+    backend = MagicMock()
+    backend.capabilities.return_value = TerminalCapabilities(
+        is_tty=True,
+        supports_images=True,
+        backend_name="kitty",
+    )
+    fetcher = MagicMock()
+    fetcher.render_formula.return_value = None
+    renderer = GraphicsRenderer(
+        console=Console(file=output, width=80, color_system=None),
+        media_fetcher=fetcher,
+        image_backend=backend,
+    )
+
+    renderer.render(
+        [FormulaBlock(tex=r"\unsupported")],
+        RenderOptions(media="auto", formula="text", is_tty=True),
+    )
+
+    assert r"\unsupported" in output.getvalue()
+
+
 def test_kitty_display_scales_width_without_height_limit(tmp_path: Path):
     image_path = tmp_path / "photo.gif"
     image_path.write_bytes(b"GIF89a")
@@ -124,6 +268,7 @@ def test_kitty_display_scales_width_without_height_limit(tmp_path: Path):
     command = run.call_args.args[0]
     assert "--fit=width" in command
     assert "--scale-up=no" in command
+    assert "--transfer-mode=stream" in command
     assert not any(argument.startswith("--place") for argument in command)
     assert "--loop=0" not in command
 

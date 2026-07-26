@@ -143,9 +143,11 @@ zhihu answer <answer_id> --media auto
 zhihu answer <answer_id> --media off
 ```
 
-`answer` 和 `pick` 会在 Kitty 终端中自动渲染回答及评论里的图片。`--media` 支持 `auto`、`on`、`off`：默认 `auto` 会在终端不支持图片或输出被重定向时回退为图片说明和 URL。只有知乎官方域名的图片会被下载；第三方图片会保留安全提示和 URL。
+`answer` 和 `pick` 会在 Kitty 终端中自动渲染正文及评论里的图片。`--media` 支持 `auto`、`on`、`off`：默认 `auto` 会在终端不支持图片或输出被重定向时回退为图片说明和 URL。只有知乎官方域名的图片会被下载；第三方图片会保留安全提示和 URL。
 
 图片只按终端宽度等比缩小，不限制显示高度，也不限制回答中的图片数量。单张图片最大 20 MB；缓存位于 `/tmp/zhihu-cli-<uid>/media`，最大 10 GB、最长保留 30 天，并可能被系统提前清理。GIF 在 Kitty 支持时保持动画。
+
+独占一行的 TeX 公式会使用本地 MathText 排版为透明 PNG，并通过同一 Kitty 后端显示；公式内容不会发送到第三方服务。相同公式按主题缓存。正文和列表中的行内公式保留为 `$TeX$`，避免终端换行、缩放或滚动时发生位图错位。终端不支持图片、输出被重定向或公式不受 MathText 支持时，块级公式也会自动回退为 TeX。
 
 在 tmux 3.3 及以上版本中，需要允许 Kitty 图片协议穿透：
 
