@@ -405,6 +405,25 @@ class TestGetCollections:
             assert len(result["data"]) == 1
 
 
+class TestGetCollectionItems:
+    def test_requests_collection_items_with_pagination(self, client):
+        items = {
+            "data": [{"content": {"id": "123", "type": "article"}}],
+            "paging": {"is_end": True},
+        }
+        with patch.object(
+            client._session,
+            "get",
+            return_value=_make_response(200, json_data=items),
+        ) as mock_get:
+            result = client.get_collection_items(976715897, offset=20, limit=10)
+
+        assert result == items
+        call = mock_get.call_args
+        assert call.args[0].endswith("/collections/976715897/items")
+        assert call.kwargs["params"] == {"offset": 20, "limit": 10}
+
+
 # ── create_question ────────────────────────────────────────────────────────────
 
 

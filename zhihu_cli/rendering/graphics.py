@@ -14,7 +14,7 @@ from rich.syntax import Syntax
 from rich.table import Table
 from rich.text import Text
 
-from .kitty import KittyImageBackend
+from .kitty import KittyImageBackend, UnicodePlaceholder
 from .media_fetcher import MediaFetcher, is_trusted_image_url
 from .model import (
     Block,
@@ -47,6 +47,7 @@ class GraphicsRenderer:
         self.media_fetcher = media_fetcher
         self.image_backend = image_backend
         self._warned_backend = False
+        self._requires_truecolor = False
 
     def render(self, blocks: Iterable[Block], options: RenderOptions):
         for block in blocks:
@@ -169,8 +170,32 @@ class GraphicsRenderer:
             if isinstance(segment, TextSegment):
                 result.append(Text.from_markup(segment.text))
             elif isinstance(segment, InlineFormulaSegment) and options.formula == "text":
-                result.append(f"${segment.tex}$", style="italic")
+                result.append(self._inline_formula_text(segment.tex, options))
         return result
+
+    def _inline_formula_text(self, tex: str, options: RenderOptions) -> Text:
+        fallback = Text(f"${tex}$", style="italic")
+        if options.media == "off":
+            return fallback
+
+        backend = self.image_backend or KittyImageBackend(is_tty=options.is_tty)
+        self.image_backend = backend
+        if options.media != "on" and not backend.capabilities().supports_images:
+            return fallback
+
+        fetcher = self.media_fetcher or MediaFetcher()
+        self.media_fetcher = fetcher
+        path = fetcher.render_formula(tex, theme=self._formula_theme())
+        if path is None:
+            return fallback
+        placeholder = backend.display_inline(path)
+        if not isinstance(placeholder, UnicodePlaceholder):
+            return fallback
+        color = f"rgb({placeholder.red},{placeholder.green},{placeholder.blue})"
+        # The foreground color is protocol data: it carries the low 24 bits of
+        # the Kitty image ID. It must survive NO_COLOR and Rich color downgrade.
+        self._requires_truecolor = True
+        return Text(placeholder.text, style=color)
 
     def _render_list(self, block: ListBlock, options: RenderOptions):
         for index, item in enumerate(block.items, 1):
@@ -222,4 +247,22 @@ class GraphicsRenderer:
     def _print(self, renderable, options: RenderOptions):
         if options.indent:
             renderable = Padding(renderable, (0, 0, 0, len(options.indent)))
-        self.console.print(renderable, highlight=False)
+        console = self.console
+        if self._requires_truecolor:
+            protocol_environ = {
+                **os.environ,
+                "TERM": "xterm-kitty",
+            }
+            protocol_environ.pop("NO_COLOR", None)
+            console = Console(
+                file=self.console.file,
+                width=self.console.width,
+                force_terminal=True,
+                color_system="truecolor",
+                no_color=False,
+                _environ=protocol_environ,
+            )
+        try:
+            console.print(renderable, highlight=False)
+        finally:
+            self._requires_truecolor = False

@@ -36,7 +36,7 @@
 | Interact   | vote, follow-question                    | 赞同回答、关注问题             |
 | Create     | ask, pin, article                        | 发布提问、发布想法、发布文章（图文混合，富文本支持）     |
 | Delete     | delete-question, delete-pin, delete-article | 删除自己的提问、想法、文章（需确认，可 -y 跳过） |
-| Other      | collections, notifications               | 收藏夹、通知                   |
+| Other      | collections, notifications, history      | 收藏夹、通知、最近浏览         |
 
 > 所有数据命令支持 `--json` 输出。
 
@@ -147,7 +147,7 @@ zhihu answer <answer_id> --media off
 
 图片只按终端宽度等比缩小，不限制显示高度，也不限制回答中的图片数量。单张图片最大 20 MB；缓存位于 `/tmp/zhihu-cli-<uid>/media`，最大 10 GB、最长保留 30 天，并可能被系统提前清理。GIF 在 Kitty 支持时保持动画。
 
-独占一行的 TeX 公式会使用本地 MathText 排版为透明 PNG，并通过同一 Kitty 后端显示；公式内容不会发送到第三方服务。相同公式按主题缓存。正文和列表中的行内公式保留为 `$TeX$`，避免终端换行、缩放或滚动时发生位图错位。终端不支持图片、输出被重定向或公式不受 MathText 支持时，块级公式也会自动回退为 TeX。
+TeX 公式会使用本地 MathText 排版为透明 PNG，并通过 Kitty 后端显示；公式内容不会发送到第三方服务，相同公式按主题缓存。独占一行的公式使用普通图片 placement；正文、列表和引用中的行内公式使用 Kitty Unicode character placeholder，因而能参与终端文本的换行、滚动以及 tmux 重绘。终端不支持图片、输出被重定向或公式不受 MathText 支持时，公式会自动回退为 TeX。
 
 在 tmux 3.3 及以上版本中，需要允许 Kitty 图片协议穿透：
 
@@ -258,7 +258,14 @@ zhihu delete-question 12345678 -y
 
 ```bash
 zhihu collections
+zhihu collections 1                 # 查看第 1 个收藏夹内的回答和文章
+zhihu collections 1 --page 2       # 查看下一页
 zhihu notifications
+zhihu history                       # 最近浏览（浏览历史）
+zhihu history -l 20                 # 20 条
+zhihu history --offset 20           # 翻页
+zhihu history --info                # 记录开关与总条数
+zhihu history --json
 zhihu --version
 zhihu -v search "Python"   # 调试日志
 zhihu --help

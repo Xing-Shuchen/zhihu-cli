@@ -13,14 +13,16 @@ from rich.console import Console
 from zhihu_cli.commands.content import answer, pick
 from zhihu_cli.rendering.graphics import GraphicsRenderer
 from zhihu_cli.rendering.html_parser import HtmlParser
-from zhihu_cli.rendering.kitty import KittyImageBackend
+from zhihu_cli.rendering.kitty import KittyImageBackend, UnicodePlaceholder
 from zhihu_cli.rendering.media_fetcher import MediaFetcher, is_trusted_image_url
 from zhihu_cli.rendering.model import (
     FormulaBlock,
     ImageBlock,
+    InlineFormulaSegment,
     ParagraphBlock,
     RenderOptions,
     TerminalCapabilities,
+    TextSegment,
 )
 
 
@@ -252,6 +254,176 @@ def test_block_formula_falls_back_to_tex_when_rendering_fails():
     )
 
     assert r"\unsupported" in output.getvalue()
+
+
+def test_kitty_inline_formula_uses_unicode_placeholder_protocol(tmp_path: Path):
+    image_path = tmp_path / "formula.png"
+    Image.new("RGBA", (32, 16), (255, 255, 255, 0)).save(image_path)
+    protocol = io.BytesIO()
+    backend = KittyImageBackend(is_tty=True, output=protocol)
+
+    with (
+        patch.object(backend, "_cell_size", return_value=(8.0, 16.0)),
+        patch("zhihu_cli.rendering.kitty.secrets.randbelow", return_value=0x01020303),
+        patch.dict("os.environ", {}, clear=True),
+    ):
+        placeholder = backend.display_inline(image_path)
+
+    assert placeholder is not None
+    assert placeholder.image_id == 0x01020304
+    assert placeholder.columns == 4
+    assert (placeholder.red, placeholder.green, placeholder.blue) == (4, 3, 2)
+    assert placeholder.text.count("\U0010eeee") == 4
+    assert placeholder.text.startswith("\U0010eeee\u0305\u0305\u030d")
+    command = protocol.getvalue()
+    assert command.startswith(b"\x1b_G")
+    assert b"a=T,f=100,t=d,i=16909060,q=2,U=1,c=4,r=1,m=0;" in command
+    assert command.endswith(b"\x1b\\")
+
+
+def test_kitty_inline_formula_wraps_graphics_commands_for_tmux(tmp_path: Path):
+    image_path = tmp_path / "formula.png"
+    Image.new("RGBA", (8, 16), (255, 255, 255, 0)).save(image_path)
+    protocol = io.BytesIO()
+    backend = KittyImageBackend(is_tty=True, output=protocol)
+
+    with (
+        patch.object(backend, "_cell_size", return_value=(8.0, 16.0)),
+        patch.dict("os.environ", {"TMUX": "/tmp/tmux,1,0"}, clear=True),
+    ):
+        assert backend.display_inline(image_path) is not None
+
+    command = protocol.getvalue()
+    assert command.startswith(b"\x1bPtmux;\x1b\x1b_G")
+    assert command.endswith(b"\x1b\x1b\\\x1b\\")
+
+
+def test_kitty_inline_formula_reuses_virtual_placement(tmp_path: Path):
+    image_path = tmp_path / "formula.png"
+    Image.new("RGBA", (8, 16), (255, 255, 255, 0)).save(image_path)
+    protocol = io.BytesIO()
+    backend = KittyImageBackend(is_tty=True, output=protocol)
+
+    with (
+        patch.object(backend, "_cell_size", return_value=(8.0, 16.0)),
+        patch.dict("os.environ", {}, clear=True),
+    ):
+        first = backend.display_inline(image_path)
+        second = backend.display_inline(image_path)
+
+    assert first == second
+    assert protocol.getvalue().count(b"a=T,f=100") == 1
+
+
+def test_inline_formula_is_rendered_as_unicode_placeholder(tmp_path: Path):
+    formula_path = tmp_path / "formula.png"
+    formula_path.write_bytes(b"png")
+    output = io.StringIO()
+    backend = MagicMock()
+    backend.capabilities.return_value = TerminalCapabilities(
+        is_tty=True,
+        supports_images=True,
+        backend_name="kitty",
+    )
+    backend.display_inline.return_value = UnicodePlaceholder(
+        text="\U0010eeee\u0305\u0305\u0305",
+        red=1,
+        green=2,
+        blue=3,
+        columns=1,
+        image_id=0x030201,
+    )
+    fetcher = MagicMock()
+    fetcher.render_formula.return_value = formula_path
+    renderer = GraphicsRenderer(
+        console=Console(
+            file=output,
+            width=80,
+            color_system=None,
+            no_color=True,
+        ),
+        media_fetcher=fetcher,
+        image_backend=backend,
+    )
+
+    renderer.render(
+        [
+            ParagraphBlock(
+                (
+                    InlineFormulaSegment(tex=r"E=mc^2"),
+                )
+            )
+        ],
+        RenderOptions(media="auto", formula="text", is_tty=True),
+    )
+
+    fetcher.render_formula.assert_called_once_with(r"E=mc^2", theme="dark")
+    backend.display_inline.assert_called_once_with(formula_path)
+    assert "\U0010eeee" in output.getvalue()
+    assert "\x1b[38;2;1;2;3m" in output.getvalue()
+    assert "$E=mc^2$" not in output.getvalue()
+
+
+def test_inline_formula_falls_back_when_placeholder_upload_fails(tmp_path: Path):
+    formula_path = tmp_path / "formula.png"
+    formula_path.write_bytes(b"png")
+    output = io.StringIO()
+    backend = MagicMock()
+    backend.display_inline.return_value = None
+    fetcher = MagicMock()
+    fetcher.render_formula.return_value = formula_path
+    renderer = GraphicsRenderer(
+        console=Console(file=output, width=80, color_system=None),
+        media_fetcher=fetcher,
+        image_backend=backend,
+    )
+
+    renderer.render(
+        [ParagraphBlock((InlineFormulaSegment(tex=r"E=mc^2"),))],
+        RenderOptions(media="on", formula="text", is_tty=True),
+    )
+
+    assert "$E=mc^2$" in output.getvalue()
+
+
+def test_inline_formula_placeholder_participates_in_rich_wrapping(tmp_path: Path):
+    formula_path = tmp_path / "formula.png"
+    formula_path.write_bytes(b"png")
+    output = io.StringIO()
+    backend = MagicMock()
+    backend.display_inline.return_value = UnicodePlaceholder(
+        text="".join(f"\U0010eeee\u0305{column}\u0305" for column in "\u0305\u030d\u030e\u0310"),
+        red=1,
+        green=2,
+        blue=3,
+        columns=4,
+        image_id=0x030201,
+    )
+    fetcher = MagicMock()
+    fetcher.render_formula.return_value = formula_path
+    renderer = GraphicsRenderer(
+        console=Console(file=output, width=5, color_system=None),
+        media_fetcher=fetcher,
+        image_backend=backend,
+    )
+
+    renderer.render(
+        [
+            ParagraphBlock(
+                (
+                    TextSegment("ab"),
+                    InlineFormulaSegment(tex="x"),
+                    TextSegment("cd"),
+                )
+            )
+        ],
+        RenderOptions(media="on", formula="text", is_tty=True),
+    )
+
+    lines = output.getvalue().splitlines()
+    assert len(lines) == 2
+    assert sum(line.count("\U0010eeee") for line in lines) == 4
+    assert lines[-1].endswith("cd")
 
 
 def test_kitty_display_scales_width_without_height_limit(tmp_path: Path):

@@ -370,6 +370,81 @@ class TestCollectionsCommand:
             assert result.exit_code == 0
             assert "No collections" in result.output
 
+    def test_collections_lists_numbered_collections(self, runner, saved_cookies):
+        mc = _make_mock_client(
+            get_collections={
+                "data": [{"id": 42, "title": "Reading", "item_count": 3}],
+            }
+        )
+        with patch(_CLIENT_PATCH, return_value=mc):
+            result = runner.invoke(cli, ["collections"])
+
+        assert result.exit_code == 0
+        assert "Reading" in result.output
+        assert "zhihu collections <number>" in result.output
+
+    def test_collection_index_lists_answers_and_articles(self, runner, saved_cookies):
+        mc = _make_mock_client(
+            get_collections={
+                "data": [{"id": 42, "title": "Compiler", "item_count": 2}],
+            },
+            get_collection_items={
+                "data": [
+                    {
+                        "content": {
+                            "id": "1001",
+                            "type": "article",
+                            "title": "AI Compiler Trends",
+                            "author": {"name": "Alice"},
+                        }
+                    },
+                    {
+                        "content": {
+                            "id": "1002",
+                            "type": "answer",
+                            "question": {"title": "Why MLIR?"},
+                            "author": {"name": "Bob"},
+                        }
+                    },
+                ],
+                "paging": {"is_end": False},
+            },
+        )
+        with patch(_CLIENT_PATCH, return_value=mc):
+            result = runner.invoke(cli, ["collections", "1", "--limit", "2", "--page", "2"])
+
+        assert result.exit_code == 0
+        assert "Collection — Compiler" in result.output
+        assert "article" in result.output
+        assert "AI Compiler Trends" in result.output
+        assert "answer" in result.output
+        assert "Why MLIR?" in result.output
+        assert "Alice" in result.output
+        assert "Bob" in result.output
+        assert "zhihu collections 1 --page 3" in result.output
+        mc.get_collection_items.assert_called_once_with(42, offset=2, limit=2)
+
+    def test_collection_index_rejects_out_of_range_number(self, runner, saved_cookies):
+        mc = _make_mock_client(get_collections={"data": [{"id": 42, "title": "Only"}]})
+        with patch(_CLIENT_PATCH, return_value=mc):
+            result = runner.invoke(cli, ["collections", "2"])
+
+        assert result.exit_code != 0
+        assert "Invalid collection number" in result.output
+        mc.get_collection_items.assert_not_called()
+
+    def test_collection_index_json_outputs_items_response(self, runner, saved_cookies):
+        items = {"data": [{"content": {"id": "1001", "type": "article"}}]}
+        mc = _make_mock_client(
+            get_collections={"data": [{"id": 42, "title": "Reading"}]},
+            get_collection_items=items,
+        )
+        with patch(_CLIENT_PATCH, return_value=mc):
+            result = runner.invoke(cli, ["collections", "1", "--json"])
+
+        assert result.exit_code == 0
+        assert json.loads(result.output) == items
+
 
 class TestNotificationsCommand:
     def test_notifications_empty(self, runner, saved_cookies):

@@ -27,6 +27,8 @@ from .config import (
     ZHIHU_CONTENT_PUBLISH_URL,
     ZHIHU_IMAGE_API,
     ZHIHU_OSS_UPLOAD_URL,
+    ZHIHU_READ_HISTORY_TOTAL_URL,
+    ZHIHU_READ_HISTORY_URL,
     ZHIHU_ZHUANLAN_API,
     get_browser_headers,
 )
@@ -886,6 +888,17 @@ class ZhihuClient:
         params = {"offset": offset, "limit": limit}
         return self._get(url, params=params)
 
+    def get_collection_items(
+        self,
+        collection_id: int | str,
+        offset: int = 0,
+        limit: int = 20,
+    ) -> dict:
+        """Get answers and articles saved in a collection."""
+        url = f"{ZHIHU_API_V4}/collections/{collection_id}/items"
+        params = {"offset": offset, "limit": limit}
+        return self._get(url, params=params)
+
     # ===== Notifications =====
 
     def get_notifications(self, limit: int = 10, offset: int = 0, entry_name: str = "all") -> dict:
@@ -897,3 +910,27 @@ class ZhihuClient:
         url = f"{ZHIHU_API_V4}/notifications/v2/recent"
         params = {"limit": limit, "entry_name": entry_name, "offset": offset}
         return self._get(url, params=params)
+
+    # ===== Browse History (最近浏览) =====
+
+    def get_browse_history(self, limit: int = 20, offset: int = 0) -> dict:
+        """Get the account's browsing-history feed (最近浏览).
+
+        Returns dict with ``paging`` (is_end, next, totals) and ``data`` list.
+        Each item is a card whose ``data`` contains ``header`` (title/icon),
+        ``action`` (URL), ``content`` (author/summary), ``matrix`` (stats) and
+        ``extra`` (content_token/content_type/read_time/question_token).
+        Zhihu retains roughly the last month of records, capped in total.
+
+        Use ``offset`` from paging.next for pagination.
+        """
+        params = {"offset": offset, "limit": limit}
+        return self._get(ZHIHU_READ_HISTORY_URL, params=params)
+
+    def get_browse_history_info(self) -> dict:
+        """Get browsing-history recording status.
+
+        Returns e.g. ``{"disabled": false, "count": 3000, ...}`` where
+        ``disabled`` indicates the user turned off browsing history recording.
+        """
+        return self._get(ZHIHU_READ_HISTORY_TOTAL_URL)

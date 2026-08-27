@@ -73,24 +73,67 @@ def follow_question(question_id: int, unfollow: bool):
 
 
 @click.command()
+@click.argument("index", required=False, type=int)
 @click.option("-l", "--limit", default=10, help="Number of items", show_default=True)
+@click.option("-p", "--page", default=1, type=int, help="Content page number", show_default=True)
 @click.option("--json", "as_json", is_flag=True, help="Output raw JSON")
-def collections(limit: int, as_json: bool):
-    """List your collections (收藏夹)."""
+def collections(index: int | None, limit: int, page: int, as_json: bool):
+    """List collections, or show contents of collection N."""
+    if index is not None and index < 1:
+        print_error("Collection number must be >= 1")
+        sys.exit(1)
+    if limit < 1:
+        print_error("Limit must be >= 1")
+        sys.exit(1)
+    if page < 1:
+        print_error("Page number must be >= 1")
+        sys.exit(1)
+
     with _get_client() as client:
         try:
-            results = client.get_collections(limit=limit)
+            results = client.get_collections(limit=max(limit, index or 0))
             data = results.get("data", [])
         except Exception as e:
             print_error(f"Failed to fetch collections: {e}")
             sys.exit(1)
 
-        if as_json:
+        if index is None and as_json:
             click.echo(json.dumps(results, indent=2, ensure_ascii=False))
             return
 
         if not data:
             print_info("No collections found")
+            return
+
+        if index is not None:
+            if index > len(data):
+                print_error(f"Invalid collection number: {index} (choose 1-{len(data)})")
+                sys.exit(1)
+            collection = data[index - 1]
+            collection_id = collection.get("id")
+            if collection_id is None:
+                print_error(f"Collection #{index} has no ID")
+                sys.exit(1)
+            try:
+                items_result = client.get_collection_items(
+                    collection_id,
+                    offset=(page - 1) * limit,
+                    limit=limit,
+                )
+                items = items_result.get("data", [])
+                paging = items_result.get("paging", {})
+            except Exception as e:
+                print_error(f"Failed to fetch collection contents: {e}")
+                sys.exit(1)
+
+            if as_json:
+                click.echo(json.dumps(items_result, indent=2, ensure_ascii=False))
+                return
+            if not items:
+                print_info("No items in this collection")
+                return
+
+            _print_collection_items(collection, index, items, page, paging)
             return
 
         table = make_table(" My Collections ")
@@ -106,6 +149,41 @@ def collections(limit: int, as_json: bool):
         console.print()
         console.print(table)
         console.print()
+        print_hint("Use `zhihu collections <number>` to view saved answers and articles")
+
+
+def _print_collection_items(
+    collection: dict,
+    index: int,
+    items: list[dict],
+    page: int,
+    paging: dict,
+):
+    title = strip_html(collection.get("title", "—"))
+    table = make_table(f" Collection — {title} · Page {page} ")
+    table.add_column("#", style="dim", width=4)
+    table.add_column("Type", width=9)
+    table.add_column("ID", style="dim", min_width=12)
+    table.add_column("Title", ratio=1)
+    table.add_column("Author", width=14)
+
+    for row, item in enumerate(items, 1):
+        content = item.get("content", item.get("target", item)) or {}
+        item_type = content.get("type", "—")
+        item_id = str(content.get("id", "—"))
+        if item_type == "answer":
+            item_title = content.get("question", {}).get("title", "")
+        else:
+            item_title = content.get("title", "")
+        item_title = strip_html(item_title or content.get("excerpt_title", "—"))
+        author = strip_html(content.get("author", {}).get("name", "—"))
+        table.add_row(str(row), item_type, item_id, item_title, author)
+
+    console.print()
+    console.print(table)
+    console.print()
+    if not paging.get("is_end", True):
+        print_hint(f"Next page: `zhihu collections {index} --page {page + 1}`")
 
 
 def _format_notification_line(n: dict) -> str:

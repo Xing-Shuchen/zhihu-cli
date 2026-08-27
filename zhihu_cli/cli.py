@@ -9,6 +9,7 @@ import click
 from . import __version__
 from .commands.auth import login, logout, status, whoami
 from .commands.content import answer, answers, feed, feeds, hot, pick, question, search, topic
+from .commands.history import history
 from .commands.interact import (
     article,
     ask,
@@ -76,6 +77,7 @@ cli.add_command(delete_pin)
 cli.add_command(delete_article_cmd)
 cli.add_command(collections)
 cli.add_command(notifications)
+cli.add_command(history)
 
 
 if __name__ == "__main__":
