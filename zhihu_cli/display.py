@@ -468,7 +468,7 @@ def print_html_content(
         html_content: Raw HTML string from Zhihu API.
         indent: Optional indentation prefix (e.g. ``'  '``).
     """
-    if media != "off":
+    if media != "off" or renderer is not None:
         from .rendering import DocumentRenderer
 
         (renderer or DocumentRenderer(console=console)).render(

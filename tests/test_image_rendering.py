@@ -10,7 +10,7 @@ from click.testing import CliRunner
 from PIL import Image
 from rich.console import Console
 
-from zhihu_cli.commands.content import answer, pick
+from zhihu_cli.commands.content import answer, feeds, pick
 from zhihu_cli.rendering.graphics import GraphicsRenderer
 from zhihu_cli.rendering.html_parser import HtmlParser
 from zhihu_cli.rendering.kitty import KittyImageBackend, UnicodePlaceholder
@@ -474,3 +474,92 @@ def test_answer_and_pick_expose_media_option():
 
     assert "--media [auto|on|off]" in runner.invoke(answer, ["--help"]).output
     assert "--media [auto|on|off]" in runner.invoke(pick, ["--help"]).output
+
+
+def test_zellij_probes_and_displays_directly_even_with_outer_tmux(tmp_path):
+    path = tmp_path / "image.png"
+    path.touch()
+    env = {"TMUX": "outer", "ZELLIJ": "0", "KITTY_WINDOW_ID": "1"}
+    with (
+        patch.dict("os.environ", env, clear=True),
+        patch("zhihu_cli.rendering.kitty._find_kitten", return_value="/bin/kitten"),
+        patch("zhihu_cli.rendering.kitty.subprocess.run") as run,
+    ):
+        KittyImageBackend.clear_cache()
+        run.return_value.returncode = 0
+        backend = KittyImageBackend(is_tty=True)
+        assert backend.capabilities().supports_images
+        assert backend.display(path)
+        assert run.call_count == 2
+        probe, display = [call.args[0] for call in run.call_args_list]
+        assert "--detect-support" in probe
+        assert "--passthrough=none" in probe and "--passthrough=none" in display
+        assert "--transfer-mode=stream" in display
+        assert not KittyImageBackend(is_tty=False).capabilities().supports_images
+
+
+def test_tmux_without_zellij_preserves_passthrough_detection(tmp_path):
+    path = tmp_path / "image.png"
+    path.touch()
+    with (
+        patch.dict("os.environ", {"TMUX": "outer"}, clear=True),
+        patch("zhihu_cli.rendering.kitty._find_kitten", return_value="/bin/kitten"),
+        patch("zhihu_cli.rendering.kitty.subprocess.run") as run,
+    ):
+        run.return_value.returncode = 0
+        assert KittyImageBackend(is_tty=True).display(path)
+        assert "--passthrough=detect" in run.call_args.args[0]
+
+
+def test_nested_answer_images_render_in_order_with_captions_and_fallback(tmp_path):
+    html = (
+        '<div><blockquote><p>before</p><figure><noscript><img src="//pic.zhimg.com/a.jpg">'
+        '</noscript><img data-actualsrc="//pic.zhimg.com/a.jpg" src="data:image/png;base64,">'
+        '<figcaption>caption</figcaption></figure><p>after</p></blockquote>'
+        '<ol><li>first<img src="https://pic.zhimg.com/b.jpg">second</li>'
+        '<li>third<img src="https://pic.zhimg.com/c.jpg">last</li></ol></div>'
+    )
+    output = io.StringIO()
+    fetcher = MagicMock()
+    fetcher.fetch_image.side_effect = [tmp_path / "a.jpg", tmp_path / "b.jpg", None]
+    fetcher.last_error = "图片下载失败"
+    backend = MagicMock()
+    backend.display.side_effect = lambda path: output.write(f"<{path.name}>")
+    renderer = GraphicsRenderer(
+        console=Console(file=output, width=100, color_system=None),
+        media_fetcher=fetcher,
+        image_backend=backend,
+    )
+    renderer.render(HtmlParser().parse(html).blocks, RenderOptions(media="on", is_tty=True))
+    text = output.getvalue()
+    markers = [
+        "before", "<a.jpg>", "caption", "after", "1. first", "<b.jpg>", "second",
+        "2. third", "图片下载失败", "c.jpg", "last",
+    ]
+    positions = [text.index(marker) for marker in markers]
+    assert positions == sorted(positions)
+    assert [call.args[0] for call in fetcher.fetch_image.call_args_list] == [
+        f"https://pic.zhimg.com/{name}.jpg" for name in "abc"
+    ]
+
+
+def test_feeds_uses_answer_renderer_and_respects_media_off():
+    html = '<p>before<img src="https://pic.zhimg.com/a.jpg">after</p>'
+    with (
+        patch("zhihu_cli.commands.content._get_client") as get_client,
+        patch("zhihu_cli.commands.content.DocumentRenderer") as renderer,
+    ):
+        client = get_client.return_value.__enter__.return_value
+        client.get_feed.return_value = {"data": [{"target": {"id": 1, "type": "answer"}}]}
+        client.get_answer.return_value = {"content": html}
+        runner = CliRunner()
+        result = runner.invoke(feeds, ["-c", "0"])
+        assert result.exit_code == 0, result.output
+        render = renderer.return_value.render
+        render.assert_called_once()
+        assert render.call_args.args == (html,)
+        assert render.call_args.kwargs["media"] == "auto"
+
+        result = runner.invoke(feeds, ["-c", "0", "--media", "off"])
+        assert result.exit_code == 0, result.output
+        render.assert_called_once()

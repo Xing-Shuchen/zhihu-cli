@@ -8,7 +8,7 @@ import click
 
 from . import __version__
 from .commands.auth import login, logout, status, whoami
-from .commands.content import answer, answers, feed, feeds, hot, pick, question, search, topic
+from .commands.content import answer, feed, feeds, hot, pick, question, questions, search, topic
 from .commands.history import history
 from .commands.interact import (
     article,
@@ -52,7 +52,7 @@ cli.add_command(whoami)
 cli.add_command(search)
 cli.add_command(hot)
 cli.add_command(question)
-cli.add_command(answers)
+cli.add_command(questions)
 cli.add_command(answer)
 cli.add_command(feed)
 cli.add_command(feeds)

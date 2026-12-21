@@ -13,6 +13,7 @@ import subprocess
 import sys
 import termios
 from dataclasses import dataclass
+from functools import lru_cache
 from pathlib import Path
 from typing import BinaryIO
 
@@ -90,8 +91,6 @@ def _tmux_passthrough_enabled() -> bool:
 class KittyImageBackend:
     """Detect Kitty support and display cached image files."""
 
-    _capability_cache: TerminalCapabilities | None = None
-
     def __init__(
         self,
         *,
@@ -101,40 +100,39 @@ class KittyImageBackend:
         self.is_tty = is_tty
         self.output = output
         self._inline_cache: dict[tuple[Path, int], UnicodePlaceholder] = {}
+        # Zellij speaks KGP directly even when it inherited an outer TMUX.
+        self.passthrough = "none" if os.environ.get("ZELLIJ") else "detect"
 
     @classmethod
     def clear_cache(cls):
-        cls._capability_cache = None
+        cls._detect.cache_clear()
 
     def capabilities(self) -> TerminalCapabilities:
-        if self.__class__._capability_cache is not None:
-            return self.__class__._capability_cache
-
         is_tty = sys.stdout.isatty() if self.is_tty is None else self.is_tty
+        return self._detect(
+            is_tty,
+            _find_kitten() if is_tty else None,
+            self.passthrough,
+            _is_kitty_terminal(),
+            bool(os.environ.get("TMUX")),
+        )
+
+    @staticmethod
+    @lru_cache(maxsize=1)
+    def _detect(
+        is_tty: bool, kitten: str | None, passthrough: str, native_kitty: bool, tmux: bool
+    ) -> TerminalCapabilities:
         if not is_tty:
-            caps = TerminalCapabilities(False, False, reason="输出不是交互式终端")
-            self.__class__._capability_cache = caps
-            return caps
+            return TerminalCapabilities(False, False, reason="输出不是交互式终端")
 
-        kitten = _find_kitten()
         if not kitten:
-            caps = TerminalCapabilities(True, False, reason="未找到 kitten 命令")
-            self.__class__._capability_cache = caps
-            return caps
+            return TerminalCapabilities(True, False, reason="未找到 kitten 命令")
 
-        if not _tmux_passthrough_enabled():
-            caps = TerminalCapabilities(
-                True,
-                False,
-                reason="tmux allow-passthrough 未开启",
-            )
-            self.__class__._capability_cache = caps
-            return caps
-
-        if _is_kitty_terminal():
-            caps = TerminalCapabilities(True, True, backend_name="kitty")
-            self.__class__._capability_cache = caps
-            return caps
+        if passthrough == "detect":
+            if tmux and not _tmux_passthrough_enabled():
+                return TerminalCapabilities(True, False, reason="tmux allow-passthrough 未开启")
+            if native_kitty:
+                return TerminalCapabilities(True, True, backend_name="kitty")
 
         try:
             result = subprocess.run(
@@ -142,6 +140,7 @@ class KittyImageBackend:
                     kitten,
                     "icat",
                     "--detect-support",
+                    f"--passthrough={passthrough}",
                     "--detection-timeout=2",
                     "--stdin=no",
                 ],
@@ -156,11 +155,8 @@ class KittyImageBackend:
             result = None
 
         if result is not None and result.returncode == 0:
-            caps = TerminalCapabilities(True, True, backend_name="kitty")
-        else:
-            caps = TerminalCapabilities(True, False, reason="终端不支持 Kitty 图片协议")
-        self.__class__._capability_cache = caps
-        return caps
+            return TerminalCapabilities(True, True, backend_name="kitty")
+        return TerminalCapabilities(True, False, reason="终端不支持 Kitty 图片协议")
 
     def display(self, path: Path) -> bool:
         if not path.is_file():
@@ -169,6 +165,7 @@ class KittyImageBackend:
         if not kitten:
             return False
         try:
+            sys.stdout.flush()
             result = subprocess.run(
                 [
                     kitten,
@@ -177,13 +174,15 @@ class KittyImageBackend:
                     "--align=left",
                     "--fit=width",
                     "--scale-up=no",
-                    "--passthrough=detect",
+                    f"--passthrough={self.passthrough}",
                     "--transfer-mode=stream",
                     str(path),
                 ],
+                stderr=subprocess.PIPE,
+                timeout=30,
                 check=False,
             )
-        except OSError:
+        except (OSError, subprocess.TimeoutExpired):
             return False
         return result.returncode == 0
 

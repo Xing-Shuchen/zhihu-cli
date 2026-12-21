@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 from collections.abc import Iterable
+from dataclasses import replace
 
 from rich import box
 from rich.console import Console
@@ -70,11 +71,11 @@ class GraphicsRenderer:
             )
             self._print(renderable, options)
         elif isinstance(block, BlockquoteBlock):
-            quote = Text()
-            self._append_plain_blocks(quote, block.blocks, options)
-            self._print(Panel(quote, border_style="dim", padding=(1, 2)), options)
+            self._render_container(block.blocks, options, quote=True)
         elif isinstance(block, ListBlock):
-            self._render_list(block, options)
+            for index, item in enumerate(block.items, 1):
+                prefix = f"{index}. " if block.ordered else "• "
+                self._render_container(item, options, prefix=prefix)
         elif isinstance(block, TableBlock):
             self._print(self._rich_table(block), options)
         elif isinstance(block, HorizontalRule):
@@ -197,32 +198,40 @@ class GraphicsRenderer:
         self._requires_truecolor = True
         return Text(placeholder.text, style=color)
 
-    def _render_list(self, block: ListBlock, options: RenderOptions):
-        for index, item in enumerate(block.items, 1):
-            prefix = f"{index}. " if block.ordered else "• "
-            line = Text(prefix)
-            self._append_plain_blocks(line, item, options)
-            self._print(line, options)
+    def _render_container(
+        self,
+        blocks: Iterable[Block],
+        options: RenderOptions,
+        *,
+        prefix: str = "",
+        quote: bool = False,
+    ):
+        # A Rich panel cannot contain terminal graphics. Flush text runs before
+        # emitting an image or nested container, then resume at the same indent.
+        nested = replace(options, indent=options.indent + " " * (len(prefix) or 2))
+        text = Text(prefix)
 
-    def _append_plain_blocks(self, target: Text, blocks: Iterable[Block], options: RenderOptions):
-        first = True
-        for block in blocks:
-            if not first:
-                target.append("\n")
-            first = False
-            if isinstance(block, (ParagraphBlock, HeadingBlock)):
-                target.append(self._segments_text(block.segments, options))
-            elif isinstance(block, FormulaBlock):
-                target.append(block.tex)
-            elif isinstance(block, ImageBlock):
-                target.append(self._image_fallback(block))
-            elif isinstance(block, ListBlock):
-                for index, item in enumerate(block.items, 1):
-                    prefix = f"{index}. " if block.ordered else "• "
-                    target.append(prefix)
-                    self._append_plain_blocks(target, item, options)
+        def flush():
+            if not text:
+                return
+            if quote:
+                self._print(Panel(text, border_style="dim", padding=(1, 2)), options)
             else:
-                target.append(str(block))
+                self._print(text, options)
+
+        for block in blocks:
+            if isinstance(block, (ParagraphBlock, HeadingBlock)):
+                if text.plain != prefix:
+                    text.append("\n")
+                text.append(self._segments_text(block.segments, options))
+            else:
+                flush()
+                self._render_block(block, nested)
+                if not quote:
+                    options = nested
+                text = Text()
+                prefix = ""
+        flush()
 
     @staticmethod
     def _rich_table(block: TableBlock) -> Table:

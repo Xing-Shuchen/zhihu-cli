@@ -25,6 +25,7 @@ from ..display import (
     truncate,
 )
 from ..rendering import DocumentRenderer
+from ..rendering.reader import interactive, read_answer
 
 logger = logging.getLogger(__name__)
 
@@ -228,7 +229,7 @@ def question(question_id: int, as_json: bool):
     type=click.Choice(["default", "created"]),
     help="Sort order",
 )
-def answers(question_id: int, limit: int, page: int, as_json: bool, sort_by: str):
+def questions(question_id: int, limit: int, page: int, as_json: bool, sort_by: str):
     """List answers for a question."""
     if page < 1:
         print_error("Page number must be >= 1")
@@ -308,13 +309,14 @@ def _display_answer(
     renderer: DocumentRenderer | None = None,
 ):
     """Print a formatted answer (metadata + content + stats)."""
+    output = renderer.console if renderer else console
     answer_id = ans.get("id", "—")
-    author = ans.get("author", {})
+    author = ans.get("author") or {}
     author_name = author.get("name", "Anonymous")
     author_token = author.get("url_token", "—")
     author_id = author.get("id", "—")
 
-    question = ans.get("question", {})
+    question = ans.get("question") or {}
     question_id = question.get("id", "—")
     question_title = strip_html(question.get("title", ""))
 
@@ -324,9 +326,9 @@ def _display_answer(
     updated = format_timestamp(ans.get("updated_time"))
     content = ans.get("content", "")
 
-    console.print()
-    console.print(f"[title]  Answer #{answer_id}  [/title]")
-    console.print()
+    output.print()
+    output.print(f"[title]  Answer #{answer_id}  [/title]")
+    output.print()
 
     # Metadata block
     meta_parts = [
@@ -334,13 +336,13 @@ def _display_answer(
         f"@{author_token}",
         f"UID: {author_id}",
     ]
-    console.print(f"  {'  ·  '.join(meta_parts)}")
+    output.print(f"  {'  ·  '.join(meta_parts)}")
 
     if question_id != "—":
         q_line = f"  [dim]Q#{question_id}[/dim]"
         if question_title:
             q_line += f"  {question_title}"
-        console.print(q_line)
+        output.print(q_line)
 
     time_parts = []
     if created != "—":
@@ -348,14 +350,14 @@ def _display_answer(
     if updated != "—" and updated != created:
         time_parts.append(f"updated: {updated}")
     if time_parts:
-        console.print(f"  [dim]{'  ·  '.join(time_parts)}[/dim]")
+        output.print(f"  [dim]{'  ·  '.join(time_parts)}[/dim]")
 
-    console.print()
+    output.print()
     print_html_content(content, media=media, renderer=renderer)
-    console.print()
+    output.print()
 
-    console.print(f"  [dim]▲ {upvotes} upvotes  ·  💬 {comments_cnt} comments[/dim]")
-    console.print()
+    output.print(f"  [dim]▲ {upvotes} upvotes  ·  💬 {comments_cnt} comments[/dim]")
+    output.print()
 
 
 def _display_article(
@@ -416,7 +418,8 @@ def _display_article(
     show_default=True,
     help="Render answer images",
 )
-def answer(answer_id: int, as_json: bool, comments: bool, limit: int, media: str):
+@click.option("--keys/--no-keys", default=True, help="Open the interactive answer reader.")
+def answer(answer_id: int, as_json: bool, comments: bool, limit: int, media: str, keys: bool):
     """Read a specific answer."""
     with _get_client() as client:
         try:
@@ -429,8 +432,8 @@ def answer(answer_id: int, as_json: bool, comments: bool, limit: int, media: str
             click.echo(json.dumps(ans, indent=2, ensure_ascii=False))
             return
 
-        renderer = DocumentRenderer(console=console) if media != "off" else None
-        _display_answer(ans, media=media, renderer=renderer)
+        c_data = []
+        notice = ""
 
         if comments:
             try:
@@ -456,24 +459,31 @@ def answer(answer_id: int, as_json: bool, comments: bool, limit: int, media: str
                     result = client.get_answer_comments(str(answer_id), limit=limit)
                     c_data = result.get("data", [])
             except Exception as e:
-                print_error(f"Failed to fetch comments: {e}")
-                return
+                notice = f"Failed to fetch comments: {e}"
+            else:
+                if not c_data:
+                    notice = "No comments"
 
-            if not c_data:
-                print_info("No comments")
-                return
+    _show_answer(ans, answer_id, media, keys, c_data, notice)
 
-            for i, c in enumerate(c_data, 1):
-                c_likes = format_count(c.get("vote_count", 0))
-                console.print(f"  [dim]{i}.[/dim] ", end="")
-                print_html_content(
-                    c.get("content", ""),
-                    indent="  ",
-                    media=media,
-                    renderer=renderer,
-                )
-                console.print(f"  [dim]{c_likes} likes[/dim]")
-            console.print()
+
+def _show_answer(ans, answer_id, media, keys, comments=(), notice=""):
+    def render(output, renderer):
+        _display_answer(ans, media=media, renderer=renderer)
+        if notice:
+            output.print(notice, markup=False)
+        for i, comment in enumerate(comments, 1):
+            likes = format_count(comment.get("vote_count", 0))
+            output.print(f"  [dim]{i}.[/dim] ", end="")
+            print_html_content(
+                comment.get("content", ""), indent="  ", media=media, renderer=renderer
+            )
+            output.print(f"  [dim]{likes} likes[/dim]")
+
+    if interactive(keys):
+        read_answer(ans, answer_id, render)
+    else:
+        render(console, DocumentRenderer(console=console) if media != "off" else None)
 
 
 @click.command()
@@ -538,11 +548,12 @@ def feed(limit: int, as_json: bool):
     show_default=True,
     help="Render content images",
 )
-def pick(index: int, media: str):
-    """View content from the last feed or answers list by number."""
+@click.option("--keys/--no-keys", default=True, help="Open the interactive answer reader.")
+def pick(index: int, media: str, keys: bool):
+    """View content from the last feed or questions list by number."""
     cache_file = FEED_CACHE_FILE
     if not cache_file.exists():
-        print_error("No cached data — run `zhihu feed` or `zhihu answers` first")
+        print_error("No cached data — run `zhihu feed` or `zhihu questions` first")
         sys.exit(1)
 
     try:
@@ -584,11 +595,11 @@ def pick(index: int, media: str):
                 print_error(f"Failed to fetch {item_type}: {e}")
                 sys.exit(1)
 
-    renderer = DocumentRenderer(console=console) if media != "off" else None
     if item_type == "article":
+        renderer = DocumentRenderer(console=console) if media != "off" else None
         _display_article(content, media=media, renderer=renderer)
     else:
-        _display_answer(content, media=media, renderer=renderer)
+        _show_answer(content, item_id, media, keys)
 
 
 @click.command()
@@ -596,8 +607,16 @@ def pick(index: int, media: str):
 @click.option(
     "-c", "--comment-limit", default=10, help="Comments per item (0=hide)", show_default=True
 )
-def feeds(limit: int, comment_limit: int):
+@click.option(
+    "--media",
+    default="auto",
+    type=click.Choice(["auto", "on", "off"]),
+    show_default=True,
+    help="Render answer images",
+)
+def feeds(limit: int, comment_limit: int, media: str):
     """Show recommended feed with comments (推荐+评论)."""
+    renderer = DocumentRenderer(console=console) if media != "off" else None
     with _get_client() as client:
         try:
             results = client.get_feed(limit=limit)
@@ -637,7 +656,7 @@ def feeds(limit: int, comment_limit: int):
                         if q_title:
                             q_line += f"  {q_title}"
                         console.print(q_line)
-                    print_html_content(ans.get("content", ""))
+                    print_html_content(ans.get("content", ""), media=media, renderer=renderer)
                 except Exception:
                     print_html_content(target.get("excerpt", ""))
             else:

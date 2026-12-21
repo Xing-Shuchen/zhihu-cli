@@ -57,7 +57,7 @@ class TestCliGroup:
             "hot",
             "question",
             "answer",
-            "answers",
+            "questions",
             "feed",
             "topic",
             "user",

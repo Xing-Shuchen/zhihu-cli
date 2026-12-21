@@ -252,7 +252,7 @@ class HtmlParser:
                 flush()
                 blocks.extend(self._parse_nodes(child.children))
                 continue
-            if child.find("img"):
+            if name not in _BLOCK_TAGS and child.find("img"):
                 flush()
                 blocks.extend(self._parse_flow_container(child))
                 continue

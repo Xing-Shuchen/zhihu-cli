@@ -29,7 +29,7 @@
 | 分类       | 命令                                     | 说明                           |
 |------------|------------------------------------------|--------------------------------|
 | Auth       | login, logout, status, whoami            | 登录、退出、状态检查、查看资料 |
-| Read       | search, hot, question, answer, pick      | 搜索、热榜、问题详情、回答详情、从缓存列表选择回答 |
+| Read       | search, hot, question, questions, answer, pick      | 搜索、热榜、问题详情、回答详情、从缓存列表选择回答 |
 | Users      | user, user-answers, user-articles        | 查看资料、回答列表、文章列表   |
 | Social     | followers, following                     | 查看粉丝、关注列表             |
 | Feed       | feed, feeds, topic                       | 推荐 Feed、推荐+评论、话题详情 |
@@ -119,10 +119,10 @@ zhihu hot --json
 zhihu question <question_id>
 
 # 包含回答
-zhihu question <question_id> --answers
+zhihu questions <question_id>
 
 # 限制回答数量
-zhihu question <question_id> --answers --limit 10
+zhihu questions <question_id> --limit 10
 ```
 
 ### 回答
@@ -143,13 +143,37 @@ zhihu answer <answer_id> --media auto
 zhihu answer <answer_id> --media off
 ```
 
+交互式终端中的 `zhihu answer` 和 `zhihu pick` 会从回答顶部开始阅读。先按 `c`，松开后按第二个键选择要复制的 ID。复制后保留当前阅读位置。大小写均可。
+
+| 按键 | 操作 |
+|---|---|
+| `j` / `k` | 向下 / 向上滚动一行 |
+| `c a` | 复制回答 ID |
+| `c u` | 复制作者 UID（`author.id`） |
+| `c q` | 复制问题 ID |
+| `Esc` | 取消复制选择 |
+| `q` | 退出阅读 |
+
+使用 `--no-keys` 直接输出全文。JSON、管道、重定向和文章不会打开阅读器。复制优先使用系统剪贴板工具，在 SSH 或本机工具不可用时通过 OSC 52 请求终端复制，能否生效取决于终端设置。
+
 `answer` 和 `pick` 会在 Kitty 终端中自动渲染正文及评论里的图片。`--media` 支持 `auto`、`on`、`off`：默认 `auto` 会在终端不支持图片或输出被重定向时回退为图片说明和 URL。只有知乎官方域名的图片会被下载；第三方图片会保留安全提示和 URL。
 
 图片只按终端宽度等比缩小，不限制显示高度，也不限制回答中的图片数量。单张图片最大 20 MB；缓存位于 `/tmp/zhihu-cli-<uid>/media`，最大 10 GB、最长保留 30 天，并可能被系统提前清理。GIF 在 Kitty 支持时保持动画。
 
 TeX 公式会使用本地 MathText 排版为透明 PNG，并通过 Kitty 后端显示；公式内容不会发送到第三方服务，相同公式按主题缓存。独占一行的公式使用普通图片 placement；正文、列表和引用中的行内公式使用 Kitty Unicode character placeholder，因而能参与终端文本的换行、滚动以及 tmux 重绘。终端不支持图片、输出被重定向或公式不受 MathText 支持时，公式会自动回退为 TeX。
 
-在 tmux 3.3 及以上版本中，需要允许 Kitty 图片协议穿透：
+`zhihu feeds` 也会按原文顺序显示回答中的图文，可用 `zhihu feeds --media off` 关闭图片。列表、引用和图注中的文字会跟随正文一起输出。
+
+安装 `kitten` 后，可以在运行 `zhihu` 的同一窗格内检查图片支持。Zellij 会直接处理 Kitty 图片协议，即使继承了外层的 `TMUX` 变量，CLI 也会对探测和显示统一使用 `--passthrough=none`。在 SSH 或容器中也需要安装 `kitten`，图片通过终端数据流发送。
+
+```bash
+# 在 Zellij 窗格内测试
+kitten icat --detect-support --passthrough=none
+```
+
+如果使用 Kitty → tmux → Zellij，外层 tmux 也需要支持原生 Kitty 图片协议。仅开启 tmux 透传可能出现空白图片。
+
+直接在 tmux 中运行（没有内层 Zellij）时，需允许透传：
 
 ```tmux
 # ~/.tmux.conf
@@ -166,10 +190,10 @@ tmux source-file ~/.tmux.conf
 
 ```bash
 # 列出问题的回答（表格预览，带编号）
-zhihu answers <question_id>
-zhihu answers <question_id> -l 10         # 每页 10 条
-zhihu answers <question_id> -p 2          # 第 2 页
-zhihu answers <question_id> -p 2 -l 3     # 第 2 页，每页 3 条
+zhihu questions <question_id>
+zhihu questions <question_id> -l 10         # 每页 10 条
+zhihu questions <question_id> -p 2          # 第 2 页
+zhihu questions <question_id> -p 2 -l 3     # 第 2 页，每页 3 条
 
 # 从表格预览中选择回答查看（无需复制 ID）
 zhihu pick 3
@@ -200,7 +224,7 @@ zhihu following <url_token>
 zhihu feed
 zhihu feed --limit 5
 
-# 从最近一次 feed 或 answers 缓存中按编号查看回答（无需复制 ID）
+# 从最近一次 feed 或 questions 缓存中按编号查看回答（无需复制 ID）
 zhihu pick 3
 
 # 推荐 + 回答内容 + 评论
